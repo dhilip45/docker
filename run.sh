@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One command: ./run.sh   (needs only Docker + Docker Compose)
+# One command: bash run.sh      (needs only Docker + Docker Compose)
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -18,6 +18,9 @@ fi
 set -a; . ./.env; set +a
 CP="${CLIENT_PORT:-3000}"; SP="${SERVER_PORT:-5000}"
 
+# docker-compose 1.29 crashes ('ContainerConfig') when recreating containers; removing them first avoids it.
+# Volumes (database, workspaces) are kept.
+$DC down --remove-orphans
 $DC up -d --build
 
 printf "Waiting for the server"
@@ -25,8 +28,9 @@ for _ in $(seq 1 60); do
   curl -fs "http://127.0.0.1:$SP/api/health" >/dev/null 2>&1 && break
   printf "."; sleep 2
 done; echo
+curl -s "http://127.0.0.1:$SP/api/health" || true; echo
 echo
 echo "UI:     http://localhost:$CP"
 echo "API:    http://localhost:$SP/api/health"
 echo "Killercoda: menu (top-right) > Traffic / Ports > $CP > Access"
-echo "Logs:   $DC logs -f      Stop: $DC down"
+echo "Logs:   $DC logs -f server      Stop: $DC down"

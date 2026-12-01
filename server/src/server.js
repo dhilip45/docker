@@ -308,12 +308,16 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function migrateWithRetry() {
   for (let i = 1; ; i++) {
     try { return await migrate(); }
-    catch (e) { if (i >= 40) throw e; console.log(`Waiting for MySQL (${i}/40): ${e.message}`); await sleep(3000); }
+    catch (e) { if (i >= 60) throw e; console.log(`Waiting for MySQL (${i}/60): ${e.message}`); await sleep(3000); }
   }
 }
+
+// Listen first so the port always answers (/api/health works before the DB is ready); prepare the DB in the background.
+const port = +process.env.PORT || 5000, host = process.env.HOST || '127.0.0.1';
+app.listen(port, host, () => console.log(`DockerBuild Manager listening on http://${host}:${port}`));
+
 migrateWithRetry().then(async () => {
   // Builds interrupted by a restart cannot resume; mark them failed.
   await db.query('UPDATE builds SET status="Failed" WHERE status IN ("Queued","Running")');
-  const port = +process.env.PORT || 5000, host = process.env.HOST || '127.0.0.1';
-  app.listen(port, host, () => console.log(`DockerBuild Manager listening on http://${host}:${port}`));
+  console.log('Ready');
 }).catch((e) => { console.error('Startup failed:', e.message); process.exit(1); });

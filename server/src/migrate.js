@@ -10,6 +10,7 @@ module.exports = async function migrate() {
     user: process.env.DB_USER,
     password: process.env.DB_PASSWORD,
     multipleStatements: true,
+    allowPublicKeyRetrieval: true,
   };
   const name = process.env.DB_NAME || 'dockerbuild';
   const sql = fs.readFileSync(path.join(__dirname, '..', 'schema.sql'), 'utf8')
