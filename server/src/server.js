@@ -10,7 +10,7 @@ const migrate = require('./migrate');
 
 const app = express();
 app.use(express.json({ limit: '100kb' }));
-app.use(cors({ origin: process.env.CORS_ORIGIN || 'http://localhost:3000' }));
+app.use(cors({ origin: process.env.CORS_ORIGIN || '*' }));
 
 // ---------- helpers ----------
 const httpErr = (status, message) => Object.assign(new Error(message), { status });
@@ -38,7 +38,7 @@ app.use('/api', (req, res, next) => {
 
 // ---------- settings ----------
 const DEF = () => ({
-  frontendPort: '3000', backendPort: '5000', defaultBranch: 'main', defaultTag: 'latest',
+  frontendPort: process.env.CLIENT_PORT || '3000', backendPort: process.env.PORT || '5000', defaultBranch: 'main', defaultTag: 'latest',
   dockerPath: process.env.DOCKER_PATH || 'docker',
   workspace: process.env.WORKSPACE_DIR || '/var/lib/dockerbuild/workspaces',
 });
@@ -292,7 +292,7 @@ app.post('/api/push', h(async (req, res) => {
 app.get('/api/push/:id/logs', stream('push', 'pushes'));
 
 // ---------- serve the built frontend (single-port deployment) ----------
-const dist = path.join(__dirname, '..', '..', 'frontend', 'dist');
+const dist = path.join(__dirname, '..', '..', 'client', 'dist');
 if (require('fs').existsSync(dist)) {
   app.use(express.static(dist));
   app.get(/^\/(?!api\/).*/, (_, res) => res.sendFile(path.join(dist, 'index.html')));

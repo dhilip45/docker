@@ -1,0 +1,64 @@
+# DockerBuild Manager
+#   client (UI)  -> http://localhost:${CLIENT_PORT}   default 3000
+#   server (API) -> http://localhost:${SERVER_PORT}   default 5000
+# Change a port in ONE place: the .env file (see .env.example).
+# Start: docker compose up -d --build     (or ./run.sh)
+version: "3.8"
+
+services:
+  mysql:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-dbm_root_change_me}
+      MYSQL_DATABASE: dockerbuild
+      MYSQL_USER: dockerbuild
+      MYSQL_PASSWORD: ${DB_PASSWORD:-dbm_pass_change_me}
+    volumes:
+      - dbm_mysql:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  server:
+    build: ./server
+    restart: unless-stopped
+    depends_on:
+      - mysql
+    ports:
+      - "${SERVER_PORT:-5000}:${SERVER_PORT:-5000}"
+    environment:
+      PORT: ${SERVER_PORT:-5000}
+      CLIENT_PORT: ${CLIENT_PORT:-3000}
+      HOST: 0.0.0.0
+      API_TOKEN: ${API_TOKEN:-}
+      DB_HOST: mysql
+      DB_PORT: "3306"
+      DB_USER: dockerbuild
+      DB_PASSWORD: ${DB_PASSWORD:-dbm_pass_change_me}
+      DB_NAME: dockerbuild
+      CREDENTIAL_KEY: ${CREDENTIAL_KEY:-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef}
+      DOCKER_PATH: docker
+      WORKSPACE_DIR: /workspaces
+      MAX_CONCURRENT_BUILDS: "1"
+      KEEP_WORKSPACE: "false"
+    volumes:
+      # lets the server build images on the host's Docker daemon
+      - /var/run/docker.sock:/var/run/docker.sock
+      - dbm_workspaces:/workspaces
+
+  client:
+    build: ./client
+    restart: unless-stopped
+    depends_on:
+      - server
+    environment:
+      SERVER_PORT: ${SERVER_PORT:-5000}
+    ports:
+      - "${CLIENT_PORT:-3000}:80"
+
+volumes:
+  dbm_mysql:
+  dbm_workspaces:

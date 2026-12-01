@@ -5,7 +5,7 @@ Node.js + Express + MySQL. Runs directly on the host and drives the host's `git`
 ## Setup
 
 ```bash
-cd dockerbuild-backend
+cd server
 npm install
 mysql -u root -p < schema.sql          # creates the dockerbuild database
 cp .env.example .env                    # fill in DB_*, CREDENTIAL_KEY, API_TOKEN
@@ -60,4 +60,4 @@ A build never pushes. Pushing only happens through `POST /api/push`.
 
 ## Notes
 
-- The React UI in `../frontend` is wired to this API.
+- The React UI in `../client` is wired to this API.
