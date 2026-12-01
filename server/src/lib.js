@@ -34,9 +34,10 @@ const decrypt = (blob) => {
 };
 
 // ---- Run a command without a shell; stream lines to onLine ----
-function run(cmd, args, { cwd, env, input, onLine, timeout = 3600e3 } = {}) {
+// clean: true runs with ONLY the given env (so user commands never see DB passwords or keys)
+function run(cmd, args, { cwd, env, clean, input, onLine, timeout = 3600e3 } = {}) {
   return new Promise((resolve, reject) => {
-    const p = spawn(cmd, args, { cwd, env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'pipe'] });
+    const p = spawn(cmd, args, { cwd, env: clean ? { ...env } : { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'pipe'] });
     let out = '';
     const t = setTimeout(() => p.kill('SIGKILL'), timeout);
     const sink = () => {

@@ -21,7 +21,7 @@ Requirements: Node 18+, `git`, Docker installed on the host, and the service use
 |---|---|---|
 | GET | /api/health | Docker connection status |
 | GET / PUT | /api/config | Ports, Docker path, workspace |
-| POST | /api/git/test | Test repo and branch (`git ls-remote`) |
+| POST | /api/git/inspect | Connect to a repo: branches, Dockerfile folders, `.env.example` files |
 | POST | /api/preview/files | Generated Dockerfile, .env.example, compose preview |
 | POST | /api/builds | Start a build (returns 202 + id) |
 | GET | /api/builds | List with `status`, `repo`, `date`, `q` filters |

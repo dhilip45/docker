@@ -42,6 +42,7 @@ services:
       CREDENTIAL_KEY: ${CREDENTIAL_KEY:-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef}
       DOCKER_PATH: docker
       WORKSPACE_DIR: /workspaces
+      ALLOW_PRE_COMMANDS: ${ALLOW_PRE_COMMANDS:-true}
       MAX_CONCURRENT_BUILDS: "1"
       KEEP_WORKSPACE: "false"
     volumes:

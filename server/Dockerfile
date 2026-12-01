@@ -1,6 +1,7 @@
 FROM node:20-alpine
-# git + docker CLI: clones repos and builds images on the host daemon via docker.sock
-RUN apk add --no-cache git docker-cli openssh-client ca-certificates
+# git + docker CLI (+buildx for BuildKit and --progress): clones repos and builds images on the host daemon via docker.sock
+RUN apk add --no-cache git docker-cli docker-cli-buildx openssh-client ca-certificates
+ENV DOCKER_BUILDKIT=1
 WORKDIR /app/server
 COPY package*.json ./
 RUN npm install --omit=dev --no-audit --no-fund

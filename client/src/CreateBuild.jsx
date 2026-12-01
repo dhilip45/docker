@@ -2,8 +2,30 @@ import React, { useEffect, useRef, useState } from 'react';
 import { api, stream } from './api.js';
 import { I, inp, bp, bs, Badge, Section, Field, Term, Progress, PushPanel } from './ui.jsx';
 
-const FOLDERS = { Client: ['client/Dockerfile', 'client'], Server: ['server/Dockerfile', 'server'], Root: ['Dockerfile', '.'], Custom: ['', '.'] };
-const AUTH = { ssh: 'SSH key (from the host user)', token: 'Personal access token (HTTPS)', none: 'None (public HTTPS)' };
+const URL_RE = /^(git@[\w.-]+:[\w./-]+|https:\/\/[\w.-]+\/[\w./-]+)$/;
+const NO_REPO = { s: 'idle', m: '', branches: [], options: [], envExamples: [] };
+
+// "web-server/Dockerfile" -> { label: 'web-server', dockerfile, context: 'web-server' }; several Dockerfiles in one folder keep their full path as label
+const folderOptions = (dockerfiles) => {
+  const perDir = {}; dockerfiles.forEach((d) => { perDir[d.dir] = (perDir[d.dir] || 0) + 1; });
+  return dockerfiles.map((d) => ({ dockerfile: d.path, context: d.dir, label: perDir[d.dir] > 1 ? d.path : d.dir === '.' ? 'Root' : d.dir }));
+};
+const slug = (x) => x.toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/[._-]{2,}/g, '-').replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, '');
+const imageFor = (url, dir) => {
+  const repoName = (url.match(/([^/:]+?)(\.git)?$/) || [])[1] || 'app';
+  return slug(dir === '.' ? repoName : `${repoName}-${dir.split('/').pop()}`);
+};
+const envCommand = (p) => `cp ${p} ${p.replace(/\.(example|sample)$/, '')}`;
+
+function RepoStatus({ repo, url, auth, onRecheck }) {
+  if (!url) return null;
+  if (auth === 'ssh' && url.startsWith('https://')) return <p className="text-xs text-red-600 mt-2">SSH key auth needs a git@ URL. Choose "None (public HTTPS)" for https:// URLs.</p>;
+  if (repo.s === 'checking') return <p className="text-xs text-slate-500 mt-2 flex items-center gap-2"><i className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />Connecting to repository…</p>;
+  if (repo.s === 'ok') return <p className="text-xs text-emerald-600 mt-2 flex items-center gap-2"><i className="w-2 h-2 rounded-full bg-emerald-500" />{repo.m}<button type="button" className="underline text-slate-500" onClick={onRecheck}>Recheck</button></p>;
+  if (repo.s === 'bad') return <p className="text-xs text-red-600 mt-2 break-all flex items-start gap-2"><i className="w-2 h-2 mt-1 rounded-full bg-red-500 shrink-0" /><span>{repo.m} <button type="button" className="underline text-slate-500" onClick={onRecheck}>Retry</button></span></p>;
+  return null;
+}
+const AUTH = { ssh: 'SSH key (git@ URL, key on the server)', token: 'Personal access token (HTTPS)', none: 'None (public HTTPS)' };
 const KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 export function PortsForm({ ports, onSave }) {
@@ -28,8 +50,9 @@ export function PortsForm({ ports, onSave }) {
 const progress = (l) => { const m = l.match(/\[[^\]\d]*(\d+)\/(\d+)\]/) || l.match(/Step (\d+)\/(\d+)/); return m ? Math.round((+m[1] / +m[2]) * 95) : null; };
 
 export default function CreateBuild({ ports, savePorts, toast }) {
-  const [f, setF] = useState({ url: '', branch: 'main', auth: 'ssh', token: '', folder: 'Client', dockerfile: 'client/Dockerfile', context: 'client', image: '', tag: 'latest', args: '', env: '' });
-  const [edited, setEdited] = useState(false), [err, setErr] = useState({}), [conn, setConn] = useState(null), [sel, setSel] = useState('Dockerfile');
+  const [f, setF] = useState({ url: '', branch: 'main', auth: 'none', token: '', folder: 'Root', dockerfile: 'Dockerfile', context: '.', image: '', tag: 'latest', args: '', env: '', pre: '' });
+  const [edited, setEdited] = useState(false), [err, setErr] = useState({}), [repo, setRepo] = useState(NO_REPO), [sel, setSel] = useState('Dockerfile');
+  const reqId = useRef(0), imgAuto = useRef(true);   // reqId drops stale responses; imgAuto = image name still auto-suggested
   const [files, setFiles] = useState({}), [pv, setPv] = useState(0);
   const [bs_, setBs] = useState({ status: 'Idle', p: 0, logs: [] }), [built, setBuilt] = useState(null);
   const es = useRef(); useEffect(() => () => es.current && es.current.close(), []);
@@ -44,12 +67,38 @@ export default function CreateBuild({ ports, savePorts, toast }) {
     return () => clearTimeout(t);
   }, [f.image, f.tag, f.folder, f.env, ports.fe, ports.be, pv]); // eslint-disable-line
 
-  const pick = (fo) => { setF((o) => ({ ...o, folder: fo, dockerfile: FOLDERS[fo][0], context: FOLDERS[fo][1] })); setEdited(false); };
-  const suggestImage = () => { if (!f.image && f.url) { const m = f.url.match(/([^/:]+?)(\.git)?$/); if (m) set('image', m[1].toLowerCase().replace(/[^a-z0-9._-]/g, '-') + (f.folder === 'Root' ? '' : '-' + f.folder.toLowerCase())); } };
+  // choose a detected folder: fills Dockerfile path + build context (+ image name while it is still auto-suggested)
+  const withFolder = (o, opt) => ({ ...o, dockerfile: opt.dockerfile, context: opt.context, folder: opt.context === '.' ? 'Root' : 'Custom', ...(imgAuto.current ? { image: imageFor(o.url, opt.context) } : {}) });
+  const pick = (opt) => { setF((o) => withFolder(o, opt)); setEdited(false); };
+
+  // Connect to the repo: branches + folders come from the repository itself
+  const urlOk = URL_RE.test(f.url) && !(f.auth === 'ssh' && f.url.startsWith('https://')) && !(f.auth === 'token' && !f.token);
+  const inspect = async (branch) => {
+    const id = ++reqId.current;
+    setRepo((r) => ({ ...r, s: 'checking' }));
+    try {
+      const r = await api('/git/inspect', { method: 'POST', body: { url: f.url, branch, token: f.auth === 'token' ? f.token : undefined } });
+      if (id !== reqId.current) return;
+      if (!r.ok) { setRepo({ ...NO_REPO, s: 'bad', m: r.message || 'Could not reach repository' }); return; }
+      const options = folderOptions(r.dockerfiles);
+      setRepo({ s: 'ok', m: r.message, branches: r.branches, options, envExamples: r.envExamples });
+      setF((o) => { const next = options.find((x) => x.dockerfile === o.dockerfile) || options[0]; return { ...(next ? withFolder(o, next) : o), branch: r.branch }; });
+      setEdited(false);
+    } catch (e) { if (id === reqId.current) setRepo({ ...NO_REPO, s: 'bad', m: e.message }); }
+  };
+  useEffect(() => {
+    reqId.current++; setRepo(NO_REPO);
+    if (!urlOk) return undefined;
+    const t = setTimeout(() => inspect(), 700);   // wait until the user stops typing
+    return () => clearTimeout(t);
+  }, [f.url, f.auth, f.token]); // eslint-disable-line
+
+  const addPre = (cmd) => set('pre', f.pre.split('\n').map((x) => x.trim()).includes(cmd) ? f.pre : (f.pre.trim() ? f.pre.replace(/\n*$/, '\n') : '') + cmd);
+  const preCommands = f.pre.split('\n').map((x) => x.trim()).filter((x) => x && !x.startsWith('#'));
 
   const validate = () => {
     const e = {};
-    if (!/^(git@[\w.-]+:[\w./-]+|https:\/\/[\w.-]+\/[\w./-]+)$/.test(f.url)) e.url = 'Enter a valid SSH (git@host:org/repo.git) or HTTPS Git URL.';
+    if (!URL_RE.test(f.url)) e.url = 'Enter a valid SSH (git@host:org/repo.git) or HTTPS Git URL.';
     if (!/^[\w][\w./-]{0,100}$/.test(f.branch)) e.branch = 'Enter a valid branch name.';
     if (f.auth === 'token' && !f.token) e.token = 'Token is required for this method.';
     if (f.auth === 'ssh' && f.url.startsWith('https://')) e.url = 'SSH key auth needs a git@ URL. Choose HTTPS auth for https:// URLs.';
@@ -58,20 +107,15 @@ export default function CreateBuild({ ports, savePorts, toast }) {
     if (!/^[\w][\w.-]{0,127}$/.test(f.tag)) e.tag = 'Enter a valid tag.';
     if (f.args.split('\n').map((s) => s.trim()).filter(Boolean).some((a) => !/^[A-Za-z_]\w*=/.test(a))) e.args = 'Use KEY=value, one per line.';
     if (envKeys.some((k) => !KEY.test(k))) e.env = 'Environment keys may use letters, numbers and _ only.';
+    if (preCommands.length > 20 || preCommands.some((c) => c.length > 500)) e.pre = 'At most 20 commands, 500 characters each.';
     setErr(e); return !Object.keys(e).length;
-  };
-
-  const testConn = async () => {
-    setConn({ s: 'testing' });
-    try { const r = await api('/git/test', { method: 'POST', body: { url: f.url, branch: f.branch, token: f.auth === 'token' ? f.token : undefined } }); setConn({ s: r.ok ? 'ok' : 'bad', m: r.message }); }
-    catch (e) { setConn({ s: 'bad', m: e.message }); }
   };
 
   const build = async () => {
     if (!validate()) { toast('Fix the highlighted fields before building.'); return; }
     setBs({ status: 'Running', p: 3, logs: [] }); setBuilt(null);
     try {
-      const r = await api('/builds', { method: 'POST', body: { url: f.url, branch: f.branch, folder: f.folder, dockerfile: f.dockerfile, context: f.context, image: f.image, tag: f.tag, buildArgs: f.args.split('\n').map((s) => s.trim()).filter(Boolean), envKeys, token: f.auth === 'token' ? f.token : undefined } });
+      const r = await api('/builds', { method: 'POST', body: { url: f.url, branch: f.branch, folder: f.folder, dockerfile: f.dockerfile, context: f.context, image: f.image, tag: f.tag, buildArgs: f.args.split('\n').map((s) => s.trim()).filter(Boolean), envKeys, preCommands, token: f.auth === 'token' ? f.token : undefined } });
       const target = { image: f.image, tag: f.tag, id: r.id };
       es.current = stream(`/builds/${r.id}/logs`,
         (l) => setBs((s) => { const p = progress(l); return { ...s, p: p == null ? s.p : Math.max(s.p, p), logs: [...s.logs, l] }; }),
@@ -85,32 +129,42 @@ export default function CreateBuild({ ports, savePorts, toast }) {
   return <div className="space-y-4">
     <div className="grid xl:grid-cols-5 gap-4 items-start">
       <div className="xl:col-span-3 space-y-4">
-        <Section title="Git repository" desc="Where the source code lives">
+        <Section title="Git repository" desc="Where the source code lives. Branches and folders are detected from the repository.">
           <div className="grid sm:grid-cols-2 gap-4">
-            <div className="sm:col-span-2"><Field label="Git repository URL" err={err.url}><input className={inp} placeholder="git@github.com:agnoshin-it/AgnoCon-Admin.git" value={f.url} onChange={(e) => set('url', e.target.value)} onBlur={suggestImage} /></Field></div>
-            <Field label="Branch" err={err.branch}><input className={inp} value={f.branch} onChange={(e) => set('branch', e.target.value)} /></Field>
+            <div className="sm:col-span-2">
+              <Field label="Git repository URL" err={err.url}><input className={inp} placeholder="https://github.com/your-org/your-repo.git" value={f.url} onChange={(e) => { imgAuto.current = true; set('url', e.target.value.trim()); }} /></Field>
+              <RepoStatus repo={repo} url={f.url} auth={f.auth} onRecheck={() => inspect(f.branch)} />
+            </div>
+            <Field label="Branch" err={err.branch} hint={repo.s === 'ok' ? `${repo.branches.length} found in the repository` : 'Branches load after you enter the URL'}>
+              {repo.s === 'ok'
+                ? <select className={inp} value={f.branch} onChange={(e) => { set('branch', e.target.value); inspect(e.target.value); }}>{repo.branches.map((b) => <option key={b} value={b}>{b}</option>)}</select>
+                : <input className={inp} value={f.branch} onChange={(e) => set('branch', e.target.value)} />}
+            </Field>
             <Field label="Authentication method"><select className={inp} value={f.auth} onChange={(e) => set('auth', e.target.value)}>{Object.entries(AUTH).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></Field>
             {f.auth === 'token' && <div className="sm:col-span-2"><Field label="Access token" err={err.token} hint="Kept in memory for this build only. Never saved."><input type="password" autoComplete="off" className={inp} value={f.token} onChange={(e) => set('token', e.target.value)} /></Field></div>}
           </div>
-          <div className="flex items-center gap-3 mt-4 flex-wrap">
-            <button className={bs} disabled={!f.url || conn?.s === 'testing'} onClick={testConn}><I n="plug" />Test connection</button>
-            {conn?.s === 'testing' && <span className="text-xs text-slate-500">Testing…</span>}
-            {conn?.s === 'ok' && <span className="text-xs text-emerald-600">{conn.m}</span>}
-            {conn?.s === 'bad' && <span className="text-xs text-red-600 break-all">{conn.m || 'Could not reach repository'}</span>}
+        </Section>
+
+        <Section title="Source configuration" desc={repo.s === 'ok' ? 'Folders with a Dockerfile were found on this branch. Pick one.' : 'Connect a Git URL above to detect folders, or type the paths yourself.'}>
+          {repo.s === 'ok' && (repo.options.length
+            ? <div className="flex flex-wrap gap-2 mb-4">{repo.options.map((o) => <button key={o.dockerfile} onClick={() => pick(o)} className={'h-9 px-4 rounded-md text-sm border ' + (f.dockerfile === o.dockerfile && !edited ? 'bg-[#1b3a6b] dark:bg-blue-700 text-white border-transparent' : 'border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800')}>{o.label}</button>)}</div>
+            : <p className="text-xs text-amber-600 mb-4">No Dockerfile was found on this branch. The generated Dockerfile (see preview) will be used.</p>)}
+          <div className="grid sm:grid-cols-2 gap-4">
+            <Field label="Dockerfile path" err={err.dockerfile} hint={edited ? 'Edited manually' : repo.s === 'ok' ? 'Detected from the repository' : 'Path inside the repository'}><input className={inp} value={f.dockerfile} placeholder="path/to/Dockerfile" onChange={(e) => { set('dockerfile', e.target.value); setEdited(true); }} /></Field>
+            <Field label="Build context" hint="Folder sent to Docker, relative to the repository root"><input className={inp} value={f.context} onChange={(e) => set('context', e.target.value)} /></Field>
           </div>
         </Section>
 
-        <Section title="Source configuration" desc="Pick the folder to build. The Dockerfile path is suggested for you.">
-          <div className="flex flex-wrap gap-2 mb-4">{Object.keys(FOLDERS).map((o) => <button key={o} onClick={() => pick(o)} className={'h-9 px-4 rounded-md text-sm border ' + (f.folder === o ? 'bg-[#1b3a6b] dark:bg-blue-700 text-white border-transparent' : 'border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800')}>{o}</button>)}</div>
-          <div className="grid sm:grid-cols-2 gap-4">
-            <Field label="Dockerfile path" err={err.dockerfile} hint={edited ? 'Edited manually' : 'Suggested from folder'}><input className={inp} value={f.dockerfile} placeholder="path/to/Dockerfile" onChange={(e) => { set('dockerfile', e.target.value); setEdited(true); }} /></Field>
-            <Field label="Build context" hint="Relative to the repository root"><input className={inp} value={f.context} onChange={(e) => set('context', e.target.value)} /></Field>
-          </div>
+        <Section title="Pre-command" desc="Optional. Runs in the repository root after the clone and before docker build.">
+          <Field label="Commands (one per line)" err={err.pre} hint="Output appears in the build log. If a command fails, the build stops. Do not put secrets here.">
+            <textarea rows="3" className={inp + ' h-auto py-2 font-mono text-xs'} placeholder="cp .env.example .env" value={f.pre} onChange={(e) => set('pre', e.target.value)} />
+          </Field>
+          {repo.envExamples.length > 0 && <div className="flex flex-wrap items-center gap-2 mt-3"><span className="text-xs text-slate-500">Found in repo, click to add:</span>{repo.envExamples.map((p) => <button key={p} type="button" onClick={() => addPre(envCommand(p))} className="h-7 px-2.5 rounded border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-mono">{envCommand(p)}</button>)}</div>}
         </Section>
 
         <Section title="Docker image" desc="Name, tag and build-time settings">
           <div className="grid sm:grid-cols-2 gap-4">
-            <Field label="Image name" err={err.image}><input className={inp} value={f.image} onChange={(e) => set('image', e.target.value)} /></Field>
+            <Field label="Image name" err={err.image}><input className={inp} value={f.image} onChange={(e) => { imgAuto.current = false; set('image', e.target.value); }} /></Field>
             <Field label="Image tag" err={err.tag}><input className={inp} value={f.tag} onChange={(e) => set('tag', e.target.value)} /></Field>
             <Field label="Build arguments (KEY=value per line)" err={err.args} hint="Visible in image history. Do not put secrets here."><textarea rows="3" className={inp + ' h-auto py-2 font-mono text-xs'} value={f.args} onChange={(e) => set('args', e.target.value)} /></Field>
             <Field label="Environment keys (one per line)" err={err.env} hint="Only key names are used. Values are never stored or shown."><textarea rows="3" className={inp + ' h-auto py-2 font-mono text-xs'} placeholder={'DB_HOST\nJWT_SECRET'} value={f.env} onChange={(e) => set('env', e.target.value)} /></Field>

@@ -56,7 +56,16 @@ git pull && bash run.sh
 ```
 
 ## Using the app
-**Create Build**: public HTTPS repo URL, auth **None (public HTTPS)**, folder holding the Dockerfile (**Root** if it is at the top, **Custom** for e.g. `web-server/Dockerfile` with context `web-server`), image name, then **Build image**. Building never pushes; pushing is a separate step.
+**Create Build**
+
+1. Paste the Git URL. Below the box you see the connection status (`Connected · 3 branches · 3 Dockerfiles found`).
+2. **Branch** becomes a dropdown with the repository's real branches.
+3. **Source configuration** shows one button per folder that contains a Dockerfile (e.g. `web-server`, `app-server`). Click one: the Dockerfile path, build context and image name are filled in for you.
+4. **Pre-command** (optional): commands run in the repository root after the clone and before `docker build`, one per line, e.g. `cp .env.example .env`. Detected `.env.example` files appear as one-click suggestions. If a command fails the build stops.
+5. **Build image**. Building never pushes; pushing is a separate step.
+
+Private repository: choose **Personal access token (HTTPS)** and paste a token (kept in memory only).
+
 
 ## Commands
 ```bash
@@ -74,8 +83,13 @@ curl localhost:5000/api/health     # API check
 | UI shows 502 / "backend unreachable" | server not running: `docker compose logs --tail=40 server` |
 | `KeyError: 'ContainerConfig'` | old docker-compose 1.x bug: `docker-compose down`, then `up -d --build` (`run.sh` does this) |
 | `Access denied` for MySQL in logs | old DB volume with another password: `docker compose down -v`, then `bash run.sh` |
+| Build log: `unknown flag: --progress` | Docker CLI without buildx (fixed: image installs `docker-cli-buildx`); rebuild with `bash run.sh` |
+| Build log: `COPY ...: not found` | the build context does not contain the files the Dockerfile copies; check the `Build context ... has N item(s)` log line and set the right context folder |
+| `pre-command failed (exit N)` | the command returned an error; the line above it in the log shows why (e.g. `.env.example` not in the repo root, so use the suggested path) |
 | `port is already allocated` | change `CLIENT_PORT` / `SERVER_PORT` in `.env` |
 | `Cannot connect to the Docker daemon` in builds | the server needs `/var/run/docker.sock` (set in compose) |
 
 ## Security note
+Pre-commands run shell commands inside the server container (with a clean environment, so they cannot read the database password or `CREDENTIAL_KEY`). Anyone who can open the UI can run them, so set `API_TOKEN`, or set `ALLOW_PRE_COMMANDS=false` in `.env` to switch the box off.
+
 The server mounts `/var/run/docker.sock`, which gives it full control of the host's Docker. Fine for labs and trusted networks; set `API_TOKEN` in `.env` and put it behind a firewall/VPN before exposing it publicly.

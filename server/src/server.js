@@ -115,7 +115,11 @@ function parseBuild(b) {
   need(RE.tag.test(b.tag || ''), 'Invalid tag');
   need(typeof b.dockerfile === 'string' && b.dockerfile.length && !b.dockerfile.includes('\0'), 'Dockerfile path required');
   const args = (b.buildArgs || []).map((a) => { const i = String(a).indexOf('='); need(i > 0 && RE.key.test(a.slice(0, i)) && !/[\r\n]/.test(a), 'Build args must be KEY=value'); return a; });
-  return { ...b, buildArgs: args, context: b.context || '.', repo: b.url.replace(/^.*[:/]([^/:]+\/[^/]+?)(\.git)?$/, '$1') };
+  const pre = Array.isArray(b.preCommands) ? b.preCommands.map((c) => String(c).trim()).filter(Boolean) : [];
+  need(pre.length <= 20, 'At most 20 pre-commands');
+  need(pre.every((c) => c.length <= 500 && !/[\0\r\n]/.test(c)), 'Each pre-command must be one line of at most 500 characters');
+  need(!pre.length || process.env.ALLOW_PRE_COMMANDS !== 'false', 'Pre-commands are disabled on this server');
+  return { ...b, buildArgs: args, preCommands: pre, context: b.context || '.', repo: b.url.replace(/^.*[:/]([^/:]+\/[^/]+?)(\.git)?$/, '$1') };
 }
 const inside = async (root, rel) => {
   const p = path.resolve(root, rel);
@@ -127,12 +131,43 @@ const inside = async (root, rel) => {
 const gitEnv = { GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: 'ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new' };
 const gitAuth = (token) => (token ? ['-c', 'http.extraHeader=Authorization: Basic ' + Buffer.from('x-access-token:' + token).toString('base64')] : []);
 
-app.post('/api/git/test', h(async (req, res) => {
+// Connect to a repository: list branches and find Dockerfiles / .env.example files on the chosen branch.
+app.post('/api/git/inspect', h(async (req, res) => {
   const { url, branch, token } = req.body;
-  need(RE.url.test(url || ''), 'Invalid Git URL'); need(RE.branch.test(branch || 'main'), 'Invalid branch');
+  need(RE.url.test(url || ''), 'Invalid Git URL');
+  need(!branch || RE.branch.test(branch), 'Invalid branch');
   const secrets = [token, token && Buffer.from('x-access-token:' + token).toString('base64')];
-  const r = await run('git', [...gitAuth(token), 'ls-remote', '--exit-code', '--heads', '--', url, branch || 'main'], { env: gitEnv, timeout: 30e3 });
-  res.json({ ok: r.code === 0, message: r.code === 0 ? 'Repository and branch reachable' : redact(r.out.trim().slice(-300), secrets) });
+  const auth = gitAuth(token);
+  const fail = (out) => res.json({ ok: false, message: redact(out.trim().slice(-300), secrets) });
+
+  const ls = await run('git', [...auth, 'ls-remote', '--symref', '--', url, 'HEAD', 'refs/heads/*'], { env: gitEnv, timeout: 30e3 });
+  if (ls.code) return fail(ls.out);
+  let head = null; const found = [];
+  for (const line of ls.out.split('\n')) {
+    const m = line.match(/^ref: refs\/heads\/(\S+)\tHEAD$/) || line.match(/^[0-9a-f]{40,64}\trefs\/heads\/(\S+)$/);
+    if (!m) continue;
+    line.startsWith('ref:') ? (head = m[1]) : found.push(m[1]);
+  }
+  const branches = found.filter((x) => RE.branch.test(x)).sort((x, y) => (x === head ? -1 : y === head ? 1 : x.localeCompare(y))).slice(0, 100);
+  if (!branches.length) return fail('Repository is reachable but has no branches');
+  const use = branches.includes(branch) ? branch : branches[0];
+
+  // Tree-only clone (no file contents): enough to find Dockerfiles quickly
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'dbm-git-'));
+  try {
+    const cl = await run('git', [...auth, 'clone', '--depth', '1', '--filter=blob:none', '--no-checkout', '--branch', use, '--', url, dir], { env: gitEnv, timeout: 60e3 });
+    if (cl.code) return fail(cl.out);
+    const tree = await run('git', ['-C', dir, 'ls-tree', '-r', '--name-only', 'HEAD'], { timeout: 30e3 });
+    const files = tree.out.split('\n').filter((f) => f && !/(^|\/)node_modules\//.test(f));
+    const dockerfiles = files.filter((f) => /(^|\/)Dockerfile(\.[\w.-]+)?$/i.test(f) && f.split('/').length <= 5)
+      .map((f) => ({ path: f, dir: path.posix.dirname(f) }))
+      .sort((x, y) => (x.dir === '.' ? -1 : y.dir === '.' ? 1 : x.path.localeCompare(y.path))).slice(0, 30);
+    const envExamples = files.filter((f) => /(^|\/)\.env\.(example|sample)$/.test(f) && f.split('/').length <= 4).slice(0, 10);
+    res.json({
+      ok: true, branch: use, branches, dockerfiles, envExamples,
+      message: `Connected · ${branches.length} branch${branches.length === 1 ? '' : 'es'} · ${dockerfiles.length} Dockerfile${dockerfiles.length === 1 ? '' : 's'} found on ${use}`,
+    });
+  } finally { await fs.rm(dir, { recursive: true, force: true }).catch(() => {}); }
 }));
 
 app.post('/api/preview/files', h(async (req, res) => {
@@ -155,8 +190,15 @@ async function runBuild(id, b, token) {
     log(`$ git clone --depth 1 --branch ${b.branch} ${b.url.replace(/\/\/[^@/]*@/, '//***@')}`);
     let r = await run('git', [...gitAuth(token), 'clone', '--depth', '1', '--branch', b.branch, '--', b.url, src], { env: gitEnv, onLine: log, timeout: 10 * 60e3 });
     if (r.code) throw new Error('git clone failed');
+    for (const cmd of b.preCommands) {   // user pre-commands run in the repo root, with a clean environment (no server secrets)
+      log(`$ ${cmd}`);
+      r = await run('sh', ['-c', cmd], { cwd: src, clean: true, env: { PATH: process.env.PATH, HOME: dir, LANG: 'C.UTF-8' }, onLine: log, timeout: 5 * 60e3 });
+      if (r.code) throw new Error(`pre-command failed (exit ${r.code}): ${cmd}`);
+    }
     let df = await inside(src, b.dockerfile);
     const ctx = await inside(src, b.context);
+    const names = await fs.readdir(ctx).catch(() => []);
+    log(`Build context "${b.context}" has ${names.length} item(s): ${names.slice(0, 30).join(', ') || '(empty)'}`);
     if (!(await fs.stat(df).catch(() => null))) {
       log(`! ${b.dockerfile} not found in repository, using generated Dockerfile`);
       df = path.join(dir, 'Dockerfile.generated');
