@@ -96,3 +96,11 @@ curl localhost:5000/api/health     # API check
 Pre-commands run shell commands inside the server container (with a clean environment, so they cannot read the database password or `CREDENTIAL_KEY`). Anyone who can open the UI can run them, so set `API_TOKEN`, or set `ALLOW_PRE_COMMANDS=false` in `.env` to switch the box off.
 
 The server mounts `/var/run/docker.sock`, which gives it full control of the host's Docker. Fine for labs and trusted networks; set `API_TOKEN` in `.env` and put it behind a firewall/VPN before exposing it publicly.
+
+## Sidebar structure
+
+- **CI (Continuous Integration):** Dashboard, Create Build, Build History, Docker Images, Registry Credentials
+- **CD (Continuous Deployment):** Connections (SSH key or username/password; interface preview, Test/Save are simulated)
+- Configuration and Settings sit below the two modules; Settings is last.
+
+CI and CD expand and collapse independently, and the group containing the current page opens automatically.
