@@ -1,8 +1,21 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { api, stream, useLoad } from './api.js';
 
-const P = { panel: 'M3 4h18v16H3zM9 4v16', chevd: 'M6 9l6 6 6-6', ci: 'M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 0 1-3 3H3', cd: 'M12 12v8M8 16l4-4 4 4M20 16.5A4.5 4.5 0 0 0 18 8a6 6 0 0 0-11.7 1.5A4 4 0 0 0 6 17h2', server: 'M3 4h18v6H3zM3 14h18v6H3zM7 7h.01M7 17h.01', lock: 'M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4', dash: 'M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z', plus: 'M12 5v14M5 12h14', hist: 'M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l4 2', box: 'M21 8l-9-5-9 5v8l9 5 9-5zM3 8l9 5 9-5M12 13v8', key: 'M15 7a4 4 0 1 1-3 6.5L4 21H2v-3l8-8a4 4 0 0 1 5-3z', sl: 'M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6', gear: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2', menu: 'M3 6h18M3 12h18M3 18h18', search: 'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM21 21l-4.3-4.3', trash: 'M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14', eye: 'M1 12s4-8 11-8 11 8 11 8-4 8-11 8S1 12 1 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z', up: 'M12 16V4M7 9l5-5 5 5M4 20h16', file: 'M14 3H6v18h12V7zM14 3v4h4', folder: 'M3 6h6l2 2h10v12H3z', x: 'M6 6l12 12M18 6L6 18', play: 'M6 4l14 8-14 8z', edit: 'M4 20h4L19 9l-4-4L4 16z', plug: 'M12 22v-5M9 8V2M15 8V2M6 8h12v4a6 6 0 0 1-12 0z', moon: 'M21 13A9 9 0 1 1 11 3a7 7 0 0 0 10 10z', sun: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 1v3M12 20v3M1 12h3M20 12h3M4 4l2 2M18 18l2 2M20 4l-2 2M6 18l-2 2', term: 'M4 5h16v14H4zM7 10l3 2-3 2M12 15h5', branch: 'M6 3v12M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM18 9c0 6-12 3-12 6' };
-export const I = ({ n, s = 16, c = '' }) => <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={c}><path d={P[n]} /></svg>;
+import {
+  PanelLeft, ChevronDown, GitBranch, CloudUpload, Server, Lock, LayoutDashboard, Plus, PlusCircle, History, Container, KeyRound, SlidersHorizontal,
+  Settings, Menu, Search, Trash2, Eye, EyeOff, Upload, FileText, Folder, X, Play, Pencil, Plug, Moon, Sun, Terminal, Rocket, Check, CheckCircle2,
+  AlertTriangle, XCircle, Loader2, Info, ShieldCheck, ShieldAlert, Activity, FileKey, RefreshCw, Inbox, Gauge,
+} from 'lucide-react';
+
+// One icon set (Lucide), one size and one stroke width everywhere. Names are kept short for use as <I n="..." />.
+const ICONS = {
+  panel: PanelLeft, chevd: ChevronDown, ci: GitBranch, cd: CloudUpload, server: Server, lock: Lock, dash: Gauge, home: LayoutDashboard,
+  plus: Plus, create: PlusCircle, hist: History, box: Container, key: KeyRound, sl: SlidersHorizontal, gear: Settings, menu: Menu, search: Search,
+  trash: Trash2, eye: Eye, eyeoff: EyeOff, up: Upload, file: FileText, folder: Folder, x: X, play: Play, edit: Pencil, plug: Plug, moon: Moon, sun: Sun,
+  term: Terminal, branch: GitBranch, rocket: Rocket, check: Check, ok: CheckCircle2, warn: AlertTriangle, fail: XCircle, spin: Loader2, info: Info,
+  shield: ShieldCheck, shieldx: ShieldAlert, activity: Activity, sshkey: FileKey, refresh: RefreshCw, inbox: Inbox, gauge: Gauge,
+};
+export const I = ({ n, s = 16, c = '' }) => { const C = ICONS[n]; return C ? <C size={s} strokeWidth={1.75} className={c} aria-hidden="true" /> : null; };
 
 export const cn = (...a) => a.filter(Boolean).join(' ');
 export const card = 'rounded-xl border bg-card text-card-foreground shadow-card';
@@ -20,12 +33,16 @@ const SC = {
   Failed: 'border-critical/30 bg-critical/10 text-critical',
   Running: 'border-info/30 bg-info/10 text-info',
   Queued: 'border-info/30 bg-info/10 text-info',
+  Connected: 'border-healthy/30 bg-healthy/10 text-healthy',
+  Disconnected: 'border-critical/30 bg-critical/10 text-critical',
+  'Authentication Failed': 'border-warning/30 bg-warning/10 text-warning',
+  'Not Tested': 'border-border bg-muted text-muted-foreground',
   Default: 'border-transparent bg-primary/15 text-primary dark:text-accent-foreground',
 };
 export const Badge = ({ s }) => <span className={'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs font-medium ' + (SC[s] || 'text-muted-foreground')}>{s}</span>;
 export const Td = ({ children, c = '' }) => <td className={'px-4 py-3 whitespace-nowrap text-foreground/80 ' + c}>{children}</td>;
-export const Table = ({ head, children, empty }) => (
-  <div className="overflow-x-auto rounded-xl"><table className="w-full text-sm">
+export const Table = ({ head, children, empty, stickyLast }) => (
+  <div className="overflow-x-auto rounded-xl"><table className={'w-full text-sm' + (stickyLast ? ' [&_th:last-child]:sticky [&_th:last-child]:right-0 [&_td:last-child]:sticky [&_td:last-child]:right-0 [&_td:last-child]:bg-card [&_th:last-child]:bg-surface-raised' : '')}>
     <thead><tr className="border-b">{head.map((h) => <th key={h} scope="col" className="h-10 whitespace-nowrap bg-surface-raised/95 px-4 text-left align-middle text-xs font-medium text-muted-foreground">{h}</th>)}</tr></thead>
     <tbody className="divide-y divide-border">{children}</tbody>
   </table>{empty && <div className="p-8 text-center text-sm text-muted-foreground">{empty}</div>}</div>
@@ -53,14 +70,67 @@ export const PageHeader = ({ title, description, actions }) => (
   </div>
 );
 export const ErrBox = ({ err }) => err ? <div className="rounded-lg border border-critical/30 bg-critical/10 px-3 py-2 text-sm text-critical">{err}. Check that the backend is running and the API token in Settings is correct.</div> : null;
-export const Modal = ({ title, onClose, children }) => (
-  <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={onClose}>
-    <div className={card + ' flex max-h-[85vh] w-full max-w-2xl flex-col'} onClick={(e) => e.stopPropagation()}>
-      <div className="flex items-center justify-between border-b px-5 py-3"><h3 className="font-semibold">{title}</h3><button className={ib} onClick={onClose} aria-label="Close"><I n="x" /></button></div>
+export const Modal = ({ title, onClose, children, size = 'max-w-2xl' }) => {
+  const ref = useRef();
+  useEffect(() => {
+    const prev = document.activeElement;
+    ref.current && ref.current.focus();
+    const k = (e) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', k);
+    return () => { window.removeEventListener('keydown', k); prev && prev.focus && prev.focus(); };
+  }, []); // eslint-disable-line
+  return <div className="fixed inset-0 z-50 flex animate-fade-in items-center justify-center bg-black/40 p-4" onClick={onClose}>
+    <div ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title} className={card + ' flex max-h-[85vh] w-full animate-pop-in flex-col outline-none ' + size} onClick={(e) => e.stopPropagation()}>
+      <div className="flex items-center justify-between border-b px-5 py-3"><h3 className="font-semibold">{title}</h3><button className={ib} onClick={onClose} aria-label="Close dialog"><I n="x" /></button></div>
       <div className="overflow-y-auto p-5">{children}</div>
     </div>
+  </div>;
+};
+
+// Confirmation before anything destructive. onConfirm may be async; the button shows a spinner while it runs.
+export function ConfirmDialog({ title, children, confirmLabel = 'Confirm', danger, onConfirm, onCancel }) {
+  const [busy, setBusy] = useState(false);
+  const go = async () => { setBusy(true); try { await onConfirm(); } finally { setBusy(false); } };
+  return <Modal title={title} onClose={busy ? () => {} : onCancel} size="max-w-md">
+    <div className="text-sm text-foreground/80">{children}</div>
+    <div className="mt-5 flex justify-end gap-2">
+      <button className={bs} onClick={onCancel} disabled={busy}>Cancel</button>
+      <button className={(danger ? btn + 'px-4 bg-critical text-white shadow-sm hover:bg-critical/90' : bp)} onClick={go} disabled={busy}>{busy && <I n="spin" c="animate-spin" />}{confirmLabel}</button>
+    </div>
+  </Modal>;
+}
+
+export const Skel = ({ c = 'h-4 w-full' }) => <div className={'animate-pulse rounded-md bg-muted ' + c} aria-hidden="true" />;
+export const Spinner = ({ s = 16 }) => <I n="spin" s={s} c="animate-spin" />;
+export const Empty = ({ icon = 'inbox', title, children }) => (
+  <div className="flex flex-col items-center gap-2 px-6 py-10 text-center">
+    <div className="grid size-10 place-items-center rounded-full bg-muted text-muted-foreground"><I n={icon} s={20} /></div>
+    <p className="text-sm font-medium">{title}</p>{children && <p className="max-w-sm text-[13px] text-muted-foreground">{children}</p>}
   </div>
 );
+
+// Tooltip for icon-only controls (collapsed sidebar). Fixed-positioned so scrolling/overflow containers cannot clip it.
+export const Tip = ({ label, show = true, children }) => {
+  const [pos, setPos] = useState(null);
+  if (!show) return children;
+  const open = (e) => { const r = e.currentTarget.getBoundingClientRect(); setPos({ x: r.right + 8, y: r.top + r.height / 2 }); };
+  return <div onMouseEnter={open} onMouseLeave={() => setPos(null)} onFocus={open} onBlur={() => setPos(null)}>
+    {children}
+    {pos && <span role="tooltip" style={{ left: pos.x, top: pos.y }} className="pointer-events-none fixed z-[70] -translate-y-1/2 animate-fade-in whitespace-nowrap rounded-md bg-foreground px-2 py-1 text-xs text-background shadow-lg">{label}</span>}
+  </div>;
+};
+
+const TOAST = { success: ['ok', 'text-healthy'], error: ['fail', 'text-critical'], info: ['info', 'text-info'] };
+export const Toasts = ({ items, dismiss }) => (
+  <div className="pointer-events-none fixed bottom-4 right-4 z-[60] flex w-[min(24rem,calc(100vw-2rem))] flex-col gap-2" role="region" aria-label="Notifications" aria-live="polite">
+    {items.map((t) => { const [ic, col] = TOAST[t.type] || TOAST.info; return (
+      <div key={t.id} className="pointer-events-auto flex animate-slide-in items-start gap-2.5 rounded-lg border bg-card px-3.5 py-3 text-sm text-card-foreground shadow-lg">
+        <I n={ic} s={18} c={'mt-0.5 shrink-0 ' + col} /><span className="min-w-0 flex-1 break-words">{t.msg}</span>
+        <button className={ib + ' -m-1'} onClick={() => dismiss(t.id)} aria-label="Dismiss notification"><I n="x" s={14} /></button>
+      </div>); })}
+  </div>
+);
+
 export const Term = ({ lines, h = 'h-56' }) => {
   const r = useRef();
   useEffect(() => { if (r.current) r.current.scrollTop = r.current.scrollHeight; }, [lines]);

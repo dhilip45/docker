@@ -31,6 +31,13 @@ export default {
         healthy: token('healthy'), warning: token('warning'), critical: token('critical'), info: token('info'),
       },
       borderRadius: { xl: 'calc(var(--radius) + 4px)', lg: 'var(--radius)', md: 'calc(var(--radius) - 2px)', sm: 'calc(var(--radius) - 4px)' },
+      keyframes: {
+        'fade-in': { from: { opacity: 0 }, to: { opacity: 1 } },
+        'pop-in': { from: { opacity: 0, transform: 'translateY(6px) scale(.98)' }, to: { opacity: 1, transform: 'none' } },
+        'slide-in': { from: { opacity: 0, transform: 'translateX(12px)' }, to: { opacity: 1, transform: 'none' } },
+        'drop': { from: { opacity: 0, transform: 'translateY(-4px)' }, to: { opacity: 1, transform: 'none' } },
+      },
+      animation: { 'fade-in': 'fade-in .15s ease-out', 'pop-in': 'pop-in .18s ease-out', 'slide-in': 'slide-in .2s ease-out', drop: 'drop .15s ease-out' },
       boxShadow: { card: '0 1px 2px 0 hsl(240 10% 10% / 0.04)', window: '0 20px 60px rgba(30,41,90,.12)' },
     },
   },

@@ -1,100 +1,291 @@
 import React, { useRef, useState } from 'react';
-import { I, inp, bp, bs, ib, Badge, Td, Table, Section, Field } from './ui.jsx';
+import { api, useLoad, fmtDate } from './api.js';
+import { I, inp, bp, bs, ib, cn, Badge, Td, Table, Section, Modal, ConfirmDialog, Skel, Empty, Progress, Spinner, ErrBox } from './ui.jsx';
 
-const AUTH = { ssh: 'SSH Key', password: 'Username / Password' };
-const blank = { name: '', user: '', secret: '', pass: '', file: null };
+const AUTH = { key: 'SSH Private Key', password: 'Username / Password' };
+const AUTH_SHORT = { key: 'SSH key', password: 'Password' };
+const ago = (s) => { if (!s) return 'Never'; const m = Math.round((Date.now() - new Date(s).getTime()) / 60000); return m < 1 ? 'Just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`; };
 const MAX_KEY = 64 * 1024;
+const blank = { name: '', host: '', port: '22', user: '', type: 'key', secret: '', pass: '', key: null };
 
-export default function Connections({ toast, conns, setConns }) {
-  const [type, setType] = useState('ssh');
-  const [f, setF] = useState(blank);
-  const [err, setErr] = useState({});
-  const [test, setTest] = useState(null);
-  const fileRef = useRef();
-  const set = (k, v) => { setF((o) => ({ ...o, [k]: v })); setTest(null); };
+// ---- validation (mirrors the server, which re-checks everything) ----
+const HOSTNAME = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/i;
+const v4 = (h) => /^\d{1,3}(\.\d{1,3}){3}$/.test(h) && h.split('.').every((o) => +o <= 255 && String(+o) === o);
+const v6 = (h) => /^[0-9a-f:]+$/i.test(h) && h.includes(':') && h.split(':').length <= 8 && (h.match(/::/g) || []).length <= 1;
+const validHost = (h) => (/^[\d.]+$/.test(h) ? v4(h) : v6(h) || HOSTNAME.test(h));
+const validPort = (p) => /^\d{1,5}$/.test(p) && +p >= 1 && +p <= 65535;
 
-  const changeType = (t) => { setType(t); setF(blank); setErr({}); setTest(null); if (fileRef.current) fileRef.current.value = ''; };
+// ---- test outcomes ----
+const RES = {
+  ok: ['Connection successful', 'ok', 'healthy'],
+  auth_failed: ['Authentication failed', 'fail', 'critical'],
+  unreachable: ['Host unreachable', 'fail', 'critical'],
+  timeout: ['Connection timeout', 'fail', 'critical'],
+  hostkey_changed: ['Host key verification failed', 'shieldx', 'critical'],
+  hostkey_unverified: ['Host key not verified yet', 'shield', 'warning'],
+  invalid_key: ['Private key problem', 'fail', 'critical'],
+  error: ['Connection error', 'fail', 'critical'],
+};
+const TONE = { healthy: 'border-healthy/30 bg-healthy/10 text-healthy', critical: 'border-critical/30 bg-critical/10 text-critical', warning: 'border-warning/30 bg-warning/10 text-warning', info: 'border-info/30 bg-info/10 text-info' };
 
-  // The key is read in the browser only to check its format. Its content is not displayed or stored here.
-  const pickFile = async (e) => {
-    const file = e.target.files[0];
+const F = ({ id, label, err, hint, children }) => (
+  <div>
+    <label htmlFor={id} className="mb-1.5 block text-[13px] font-medium">{label}</label>
+    {children}
+    {err ? <p id={id + '-e'} role="alert" className="mt-1 text-xs text-critical">{err}</p> : hint && <p id={id + '-h'} className="mt-1 text-xs text-muted-foreground">{hint}</p>}
+  </div>
+);
+const Secret = ({ id, value, onChange, invalid, autoComplete = 'new-password', placeholder }) => {
+  const [show, setShow] = useState(false);
+  return <div className="relative">
+    <input id={id} type={show ? 'text' : 'password'} className={inp + ' pr-10'} value={value} onChange={onChange} autoComplete={autoComplete} spellCheck={false} placeholder={placeholder} aria-invalid={invalid || undefined} aria-describedby={invalid ? id + '-e' : undefined} />
+    <button type="button" className={ib + ' absolute right-1 top-1/2 -translate-y-1/2'} onClick={() => setShow(!show)} aria-label={show ? 'Hide value' : 'Show value'} aria-pressed={show}><I n={show ? 'eyeoff' : 'eye'} s={16} /></button>
+  </div>;
+};
+const fp = (k) => <code className="break-all rounded bg-muted px-1.5 py-0.5 font-mono text-xs">{k}</code>;
+
+function TestResult({ t, onTrust }) {
+  if (!t) return null;
+  if (t.s === 'testing') return <div role="status" className={cn('flex items-center gap-2 rounded-lg border px-3 py-2.5 text-sm animate-drop', TONE.info)}><Spinner />Connecting…</div>;
+  const [title, ic, tone] = RES[t.state] || RES.error;
+  return <div role="status" className={cn('animate-drop rounded-lg border px-3 py-2.5 text-sm', TONE[tone])}>
+    <div className="flex items-center gap-2 font-medium"><I n={ic} s={16} />{title}</div>
+    <p className="mt-1 text-foreground/80">{t.message}</p>
+    {t.dockerNote && <p className="mt-1 text-xs text-foreground/70">{t.dockerNote}</p>}
+    {t.hostKey && <div className="mt-2 space-y-1 text-xs text-foreground/80">
+      <div>Server host key ({t.hostKey.type}): {fp(t.hostKey.fingerprint)}</div>
+      {t.state === 'hostkey_changed' && t.trustedFingerprint && <div>Previously trusted: {fp(t.trustedFingerprint)}</div>}
+    </div>}
+    {t.state === 'hostkey_unverified' && onTrust && <button type="button" className={bs + ' mt-3'} onClick={() => onTrust(t.hostKey.fingerprint)}><I n="shield" />Trust this host key and continue</button>}
+    {t.state === 'hostkey_changed' && <p className="mt-2 text-xs text-foreground/70">Changed keys are never trusted automatically. If you know the server was reinstalled, open the connection's details and forget the old host key.</p>}
+  </div>;
+}
+
+export default function Connections({ toast, health }) {
+  const list = useLoad(() => api('/connections'));
+  const [f, setF] = useState(blank), [err, setErr] = useState({}), [test, setTest] = useState(null), [token, setToken] = useState(null);
+  const [editing, setEditing] = useState(null), [saving, setSaving] = useState(false);
+  const [read, setRead] = useState(null), [drag, setDrag] = useState(false);
+  const [q, setQ] = useState(''), [flt, setFlt] = useState('');
+  const [busy, setBusy] = useState({}), [del, setDel] = useState(null), [view, setView] = useState(null), [trust, setTrust] = useState(null), [forget, setForget] = useState(null);
+  const fileRef = useRef(), formRef = useRef();
+  const conns = list.data || [];
+
+  const invalidate = () => { setTest(null); setToken(null); };
+  const set = (k, v) => { setF((o) => ({ ...o, [k]: v })); setErr((o) => ({ ...o, [k]: undefined, form: undefined })); invalidate(); };
+  const reset = () => { setF(blank); setErr({}); invalidate(); setEditing(null); setRead(null); if (fileRef.current) fileRef.current.value = ''; };
+  const changeType = (t) => { setF((o) => ({ ...blank, name: o.name, host: o.host, port: o.port, user: o.user, type: t })); setErr({}); invalidate(); setRead(null); if (fileRef.current) fileRef.current.value = ''; };
+
+  // ---- private key: drag-and-drop or file picker. It is read in the browser, format-checked, and kept in memory only. ----
+  const takeFile = (file) => {
     if (!file) return;
-    setTest(null);
-    if (file.size > MAX_KEY) { setErr((o) => ({ ...o, file: 'File is too large for a private key (max 64 KB).' })); set('file', null); return; }
-    const text = await file.text();
-    if (/BEGIN (PUBLIC KEY|CERTIFICATE)|^ssh-(rsa|ed25519)|^ecdsa-/m.test(text)) { setErr((o) => ({ ...o, file: 'This looks like a public key. Upload the private key.' })); set('file', null); return; }
-    if (!/-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(text)) { setErr((o) => ({ ...o, file: 'Not a recognised private key (expected a -----BEGIN … PRIVATE KEY----- file).' })); set('file', null); return; }
-    setErr((o) => ({ ...o, file: undefined }));
-    set('file', { name: file.name, size: file.size, encrypted: /ENCRYPTED/.test(text) });
+    invalidate();
+    const bad = (m) => { setRead(null); setF((o) => ({ ...o, key: null })); setErr((o) => ({ ...o, key: m })); };
+    if (file.size > MAX_KEY) return bad('File is too large for a private key (max 64 KB).');
+    setErr((o) => ({ ...o, key: undefined })); setRead(0);
+    const r = new FileReader();
+    r.onprogress = (e) => e.lengthComputable && setRead(Math.round((e.loaded / e.total) * 100));
+    r.onerror = () => bad('The file could not be read.');
+    r.onload = () => {
+      const text = String(r.result);
+      if (/BEGIN (PUBLIC KEY|CERTIFICATE)|^ssh-(rsa|ed25519)|^ecdsa-/m.test(text)) return bad('This looks like a public key. Upload the private key.');
+      if (!/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/.test(text)) return bad('Not a recognised private key. Expected a PEM or OpenSSH file starting with -----BEGIN … PRIVATE KEY-----.');
+      setRead(100); setTimeout(() => setRead(null), 350);
+      setF((o) => ({ ...o, key: { name: file.name, size: file.size, text, encrypted: /ENCRYPTED/.test(text) } }));
+    };
+    r.readAsText(file);
   };
+  const removeKey = () => { setF((o) => ({ ...o, key: null, pass: '' })); invalidate(); setRead(null); if (fileRef.current) fileRef.current.value = ''; };
+  const onDrop = (e) => { e.preventDefault(); setDrag(false); takeFile(e.dataTransfer.files[0]); };
+
+  // ---- what changed relative to the connection being edited ----
+  const orig = editing;
+  const keepStored = !!orig && orig.authType === f.type && !(f.type === 'key' ? f.key : f.secret);
+  const targetChanged = !orig || f.host.trim().toLowerCase() !== orig.host.toLowerCase() || +f.port !== orig.port || f.user.trim() !== orig.username || f.type !== orig.authType || !!f.key || !!f.secret || !!f.pass;
 
   const validate = () => {
-    const e = {};
-    if (!f.name.trim()) e.name = 'Connection name is required.';
-    else if (conns.some((c) => c.name.toLowerCase() === f.name.trim().toLowerCase())) e.name = 'A connection with this name already exists.';
+    const e = {}, name = f.name.trim();
+    if (!name) e.name = 'Connection name is required.';
+    else if (name.length > 120) e.name = 'Use at most 120 characters.';
+    else if (conns.some((c) => c.name.toLowerCase() === name.toLowerCase() && (!orig || c.id !== orig.id))) e.name = 'A connection with this name already exists.';
+    if (!f.host.trim()) e.host = 'Server IP address or hostname is required.';
+    else if (!validHost(f.host.trim())) e.host = 'Enter a valid IPv4/IPv6 address or hostname (e.g. 192.168.1.100 or server.example.com).';
+    if (!validPort(String(f.port).trim())) e.port = 'Port must be a whole number from 1 to 65535.';
     if (!f.user.trim()) e.user = 'Username is required.';
-    else if (!/^[\w.@-]+$/.test(f.user.trim())) e.user = 'Use letters, numbers and . _ @ - only.';
-    if (type === 'ssh') {
-      if (!f.file) e.file = err.file || 'Upload a private key file.';
-      else if (f.file.encrypted && !f.pass) e.pass = 'This key is encrypted. Enter its passphrase.';
-    } else if (!f.secret) e.secret = 'Password or access token is required.';
+    else if (!/^[\w][\w.@-]{0,63}$/.test(f.user.trim())) e.user = 'Use letters, numbers and . _ @ - only.';
+    if (f.type === 'key') {
+      if (!f.key && !keepStored) e.key = err.key || 'Upload a private key file.';
+      else if (f.key?.encrypted && !f.pass) e.pass = 'This key is encrypted. Enter its passphrase.';
+    } else if (!f.secret && !keepStored) e.secret = 'Password or access token is required.';
     setErr(e); return !Object.keys(e).length;
   };
 
-  const runTest = () => {
-    if (!validate()) return;
-    setTest({ s: 'testing' });
-    setTimeout(() => setTest({ s: 'ok' }), 800);
+  const payload = (extra = {}) => ({
+    id: orig?.id, name: f.name.trim(), host: f.host.trim(), port: +f.port, username: f.user.trim(), authType: f.type,
+    secret: f.type === 'key' ? f.key?.text : f.secret || undefined,
+    passphrase: f.type === 'key' ? (f.key ? f.pass : f.pass || undefined) : undefined,
+    keyFilename: f.key?.name, ...extra,
+  });
+  // Server-side validation errors (HTTP 400) are shown on the field they belong to.
+  const showApiError = (msg) => {
+    if (/passphrase/i.test(msg)) setErr((o) => ({ ...o, pass: msg }));
+    else if (/key/i.test(msg) && f.type === 'key') setErr((o) => ({ ...o, key: msg }));
+    else setErr((o) => ({ ...o, form: msg }));
+    setTest(null);
   };
-  const save = () => {
+
+  const runTest = async (trustFingerprint) => {
     if (!validate()) return;
-    setConns((l) => [...l, { id: Date.now(), name: f.name.trim(), type, user: f.user.trim(), detail: type === 'ssh' ? f.file.name : 'Password / token', status: test?.s === 'ok' ? 'Tested' : 'Saved' }]);
-    setF(blank); setTest(null); if (fileRef.current) fileRef.current.value = '';
-    toast('Connection saved (simulated, not stored on a server).');
+    setTest({ s: 'testing' }); setToken(null);
+    try {
+      const r = await api('/connections/test', { method: 'POST', body: payload(trustFingerprint ? { trustFingerprint } : {}) });
+      setTest(r); setToken(r.testToken || null);
+      if (orig) list.reload();
+    } catch (e) { showApiError(e.message); }
   };
+
+  const save = async () => {
+    if (!validate()) return;
+    setSaving(true);
+    try {
+      const body = payload({ testToken: token });
+      await api(orig ? `/connections/${orig.id}` : '/connections', { method: orig ? 'PUT' : 'POST', body });
+      toast(orig ? `Connection "${f.name.trim()}" updated.` : `Connection "${f.name.trim()}" saved.`, 'success');
+      reset(); list.reload();
+    } catch (e) { setTest(null); setToken(null); showApiError(e.message); toast(e.message, 'error'); }
+    finally { setSaving(false); }
+  };
+
+  const startEdit = (c) => {
+    setView(null); setEditing(c); setErr({}); invalidate(); setRead(null);
+    setF({ name: c.name, host: c.host, port: String(c.port), user: c.username, type: c.authType, secret: '', pass: '', key: null });
+    formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  // ---- saved connections ----
+  const testSaved = async (c, trustFingerprint) => {
+    setBusy((b) => ({ ...b, [c.id]: true }));
+    try {
+      const r = await api(`/connections/${c.id}/test`, { method: 'POST', body: trustFingerprint ? { trustFingerprint } : {} });
+      if (r.state === 'hostkey_unverified') setTrust({ c, r });
+      else toast(r.state === 'ok' ? `${c.name}: connection successful.` : `${c.name}: ${r.message}`, r.state === 'ok' ? 'success' : 'error');
+      list.reload();
+    } catch (e) { toast(e.message, 'error'); }
+    finally { setBusy((b) => ({ ...b, [c.id]: false })); }
+  };
+  const remove = async () => { await api(`/connections/${del.id}`, { method: 'DELETE' }); toast(`Connection "${del.name}" deleted.`, 'success'); if (orig?.id === del.id) reset(); setDel(null); list.reload(); };
+  const forgetKey = async () => { await api(`/connections/${forget.id}/host-key`, { method: 'DELETE' }); toast('Trusted host key removed. Test the connection to trust the current key.', 'info'); setForget(null); setView(null); list.reload(); };
+
+  const shown = conns.filter((c) => (!flt || c.status === flt) && (!q || `${c.name} ${c.host} ${c.username}`.toLowerCase().includes(q.toLowerCase())));
+  const needsTest = targetChanged;
+  const canSave = !saving && (needsTest ? test?.state === 'ok' && !!token : true);
 
   return <div className="space-y-5">
-    <div className="rounded-md border border-amber-300 bg-amber-50 dark:bg-amber-950/40 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-xs px-3 py-2">
-      Interface preview: Test and Save are simulated for now. No host is contacted, and nothing (including key files and passwords) is sent to or stored on the server.
-    </div>
+    {health && health.authRequired === false && <div role="alert" className="flex items-start gap-2 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-foreground/80">
+      <I n="warn" s={15} c="mt-0.5 shrink-0 text-warning" /><span>API access is not protected. Anyone who can open this page can use the saved connections. Set <code className="font-mono">API_TOKEN</code> in <code className="font-mono">.env</code>, then enter it in Settings. Use HTTPS when this app is reachable over a network, because keys and passwords are sent to the server when you test or save.</span></div>}
 
-    <Section title="New connection" desc="Credentials used by Continuous Deployment" icon="server">
-      <div className="grid sm:grid-cols-2 gap-4 max-w-3xl">
-        <div className="sm:col-span-2"><Field label="Authentication Type">
-          <select className={inp} value={type} onChange={(e) => changeType(e.target.value)}>
-            {Object.entries(AUTH).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-          </select></Field></div>
+    <div ref={formRef} className="scroll-mt-4"><Section title={orig ? `Edit connection · ${orig.name}` : 'New connection'} desc="SSH access to a server you deploy to" icon="server"
+      right={orig && <button className={bs} onClick={reset}><I n="x" />Cancel edit</button>}>
+      <div className="grid max-w-3xl gap-4 sm:grid-cols-2">
+        <F id="c-name" label="Connection Name" err={err.name}><input id="c-name" className={inp} placeholder="e.g. Production Server" value={f.name} onChange={(e) => set('name', e.target.value)} aria-invalid={!!err.name || undefined} maxLength={120} /></F>
+        <F id="c-host" label="Server IP Address / Hostname" err={err.host}><input id="c-host" className={inp} placeholder="e.g. 192.168.1.100" value={f.host} onChange={(e) => set('host', e.target.value)} autoComplete="off" spellCheck={false} aria-invalid={!!err.host || undefined} /></F>
+        <F id="c-port" label="SSH Port" err={err.port}><input id="c-port" className={inp} inputMode="numeric" placeholder="22" value={f.port} onChange={(e) => set('port', e.target.value.replace(/\D/g, '').slice(0, 5))} aria-invalid={!!err.port || undefined} /></F>
+        <F id="c-user" label="Username" err={err.user}><input id="c-user" className={inp} placeholder="e.g. ubuntu" autoComplete="off" value={f.user} onChange={(e) => set('user', e.target.value)} aria-invalid={!!err.user || undefined} /></F>
+        <div className="sm:col-span-2"><F id="c-type" label="Authentication Type">
+          <select id="c-type" className={inp} value={f.type} onChange={(e) => changeType(e.target.value)}>{Object.entries(AUTH).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></F></div>
 
-        <Field label="Connection Name" err={err.name}><input className={inp} placeholder="e.g. production-server" value={f.name} onChange={(e) => set('name', e.target.value)} /></Field>
-        <Field label="Username" err={err.user}><input className={inp} placeholder="e.g. deploy" autoComplete="off" value={f.user} onChange={(e) => set('user', e.target.value)} /></Field>
+        {f.type === 'key' && <div key="key" className="grid animate-drop gap-4 sm:col-span-2">
+          <F id="c-key" label="Upload Private Key" err={err.key} hint="PEM and OpenSSH private key formats. The key is encrypted before it is stored and never shown again.">
+            {f.key || (keepStored && orig?.keyFilename) ? (
+              <div className="flex flex-wrap items-center gap-3 rounded-lg border bg-muted/40 px-3 py-2.5">
+                <I n="sshkey" s={18} c="shrink-0 text-muted-foreground" />
+                <div className="min-w-0 flex-1 text-sm"><div className="truncate font-medium" title={f.key ? f.key.name : orig.keyFilename}>{f.key ? f.key.name : orig.keyFilename}</div>
+                  <div className="text-xs text-muted-foreground">{f.key ? `${(f.key.size / 1024).toFixed(1)} KB${f.key.encrypted ? ' · passphrase protected' : ''}` : 'Stored key (kept unless you replace it)'}</div></div>
+                <button type="button" className={bs} onClick={() => fileRef.current.click()}><I n="refresh" />Replace</button>
+                {f.key && <button type="button" className={bs} onClick={removeKey}><I n="trash" />Remove</button>}
+              </div>
+            ) : (
+              <div role="button" tabIndex={0} id="c-key" aria-label="Upload private key: drop a file here or press Enter to choose one"
+                onClick={() => fileRef.current.click()} onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), fileRef.current.click())}
+                onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)} onDrop={onDrop}
+                className={cn('flex cursor-pointer flex-col items-center gap-1.5 rounded-lg border-2 border-dashed px-4 py-6 text-center transition-colors', drag ? 'border-primary bg-primary/5' : 'border-input hover:border-primary/50 hover:bg-muted/40', err.key && 'border-critical/50')}>
+                <I n="up" s={22} c="text-muted-foreground" /><span className="text-sm font-medium">Drag a private key here, or click to browse</span>
+                <span className="text-xs text-muted-foreground">e.g. id_ed25519 or key.pem · max 64 KB</span>
+              </div>)}
+            {read !== null && <div className="mt-2 space-y-1" role="status"><div className="text-xs text-muted-foreground">Reading key… {read}%</div><Progress v={read} s={read === 100 ? 'Success' : undefined} /></div>}
+            <input ref={fileRef} type="file" className="hidden" tabIndex={-1} aria-hidden="true" onChange={(e) => { takeFile(e.target.files[0]); e.target.value = ''; }} />
+          </F>
+          <div className="max-w-md"><F id="c-pass" label="Passphrase (optional)" err={err.pass} hint={orig?.hasPassphrase && !f.key ? 'A passphrase is stored. Leave blank to keep it.' : 'Only needed if the private key is protected.'}>
+            <Secret id="c-pass" value={f.pass} onChange={(e) => set('pass', e.target.value)} invalid={!!err.pass} /></F></div>
+        </div>}
 
-        {type === 'ssh' && <>
-          <div className="sm:col-span-2"><Field label="SSH Private Key" err={err.file} hint="Accepts .pem or any private key file. It is checked in your browser and not displayed.">
-            <div className="flex items-center gap-3 flex-wrap">
-              <input ref={fileRef} type="file" accept=".pem,.key,.ppk,*" className="hidden" id="keyfile" onChange={pickFile} />
-              <button type="button" className={bs} onClick={() => fileRef.current.click()}><I n="up" s={16} />Choose key file</button>
-              {f.file ? <span className="inline-flex items-center gap-2 text-sm text-foreground/80"><I n="lock" s={15} />{f.file.name} <span className="text-xs text-muted-foreground">({(f.file.size / 1024).toFixed(1)} KB{f.file.encrypted ? ', encrypted' : ''})</span>
-                <button type="button" className={ib} title="Remove file" onClick={() => { set('file', null); fileRef.current.value = ''; }}><I n="x" s={14} /></button></span> : <span className="text-sm text-muted-foreground">No file selected</span>}
-            </div></Field></div>
-          <div className="sm:col-span-2"><Field label="Passphrase (optional)" err={err.pass} hint="Only needed if the private key is protected."><input type="password" autoComplete="new-password" className={inp} value={f.pass} onChange={(e) => set('pass', e.target.value)} /></Field></div>
-        </>}
-
-        {type === 'password' && <div className="sm:col-span-2"><Field label="Password / Access Token" err={err.secret}><input type="password" autoComplete="new-password" className={inp} value={f.secret} onChange={(e) => set('secret', e.target.value)} /></Field></div>}
+        {f.type === 'password' && <div key="pw" className="animate-drop sm:col-span-2"><div className="max-w-md"><F id="c-secret" label="Password / Access Token" err={err.secret} hint={keepStored ? 'A password is stored. Leave blank to keep it.' : undefined}>
+          <Secret id="c-secret" value={f.secret} onChange={(e) => set('secret', e.target.value)} invalid={!!err.secret} /></F></div>
+          <p className="mt-2 flex items-start gap-1.5 text-xs text-muted-foreground"><I n="info" s={14} c="mt-px shrink-0" />Password logins use DockerBuild Manager's own SSH client. Docker SSH contexts only support key-based authentication, so use an SSH key where you need those.</p></div>}
       </div>
 
-      <div className="flex items-center gap-3 mt-6 flex-wrap">
-        <button className={bs} onClick={runTest} disabled={test?.s === 'testing'}><I n="plug" s={16} />Test Connection</button>
-        <button className={bp} onClick={save}>Save Connection</button>
-        {test?.s === 'testing' && <span className="text-xs text-muted-foreground">Testing…</span>}
-        {test?.s === 'ok' && <span className="text-xs text-healthy">Fields look valid (simulated test, no host contacted)</span>}
+      {err.form && <p role="alert" className="mt-4 max-w-3xl rounded-lg border border-critical/30 bg-critical/10 px-3 py-2 text-sm text-critical">{err.form}</p>}
+      <div className="mt-5 max-w-3xl"><TestResult t={test} onTrust={(fingerprint) => runTest(fingerprint)} /></div>
+
+      <div className="mt-5 flex flex-wrap items-center gap-3">
+        <button type="button" className={bs} onClick={() => runTest()} disabled={test?.s === 'testing'}>{test?.s === 'testing' ? <Spinner /> : <I n="plug" />}Test Connection</button>
+        <button type="button" className={bp} onClick={save} disabled={!canSave}>{saving ? <Spinner /> : <I n="check" />}{orig ? 'Save Changes' : 'Save Connection'}</button>
+        {!canSave && !saving && <span className="text-xs text-muted-foreground">{needsTest ? 'Test the connection successfully to enable saving.' : ''}</span>}
+      </div>
+    </Section></div>
+
+    <Section title="Saved connections" desc="Status shows the result of the last real SSH test." icon="key"
+      right={<div className="flex flex-wrap items-center gap-2">
+        <div className="relative w-48"><span className="pointer-events-none absolute left-2.5 top-2.5 text-muted-foreground"><I n="search" s={14} /></span>
+          <input className={inp + ' pl-8'} placeholder="Search connections" aria-label="Search connections" value={q} onChange={(e) => setQ(e.target.value)} /></div>
+        <div className="w-44"><select className={inp} aria-label="Filter by status" value={flt} onChange={(e) => setFlt(e.target.value)}>
+          <option value="">All statuses</option>{['Connected', 'Disconnected', 'Authentication Failed', 'Not Tested'].map((s) => <option key={s}>{s}</option>)}</select></div>
+      </div>}>
+      <div className="-m-5">
+        <ErrBox err={list.err} />
+        {!list.data && !list.err ? <div className="space-y-3 p-5"><Skel c="h-6" /><Skel c="h-6" /><Skel c="h-6" /></div>
+          : !conns.length ? <Empty icon="server" title="No connections yet">Add your first server above. Nothing is saved until a real connection test succeeds.</Empty>
+          : !shown.length ? <Empty icon="search" title="No matching connections">Try a different search or status filter.</Empty>
+          : <Table stickyLast head={['Name', 'Server', 'Port', 'Username', 'Authentication', 'Status', 'Last Tested', 'Actions']}>
+            {shown.map((c) => <tr key={c.id} className="transition-colors hover:bg-muted/40">
+              <Td c="font-medium text-foreground">{c.name}</Td><Td c="font-mono text-xs">{c.host}</Td><Td c="font-mono text-xs">{c.port}</Td><Td>{c.username}</Td><Td><span title={AUTH[c.authType]}>{AUTH_SHORT[c.authType]}</span></Td>
+              <Td><span title={c.statusDetail || ''}><Badge s={c.status} /></span></Td>
+              <Td c="text-muted-foreground"><span title={c.lastTested ? fmtDate(c.lastTested) : ''}>{ago(c.lastTested)}</span></Td>
+              <Td><div className="flex items-center gap-0.5">
+                <button className={ib} title="Test connection" aria-label={`Test connection ${c.name}`} onClick={() => testSaved(c)} disabled={busy[c.id]}>{busy[c.id] ? <Spinner /> : <I n="plug" />}</button>
+                <button className={ib} title="View details" aria-label={`View details of ${c.name}`} onClick={() => setView(c)}><I n="eye" /></button>
+                <button className={ib} title="Edit" aria-label={`Edit ${c.name}`} onClick={() => startEdit(c)}><I n="edit" /></button>
+                <button className={ib + ' hover:text-critical'} title="Delete" aria-label={`Delete ${c.name}`} onClick={() => setDel(c)}><I n="trash" /></button>
+              </div></Td></tr>)}
+          </Table>}
       </div>
     </Section>
 
-    <Section title="Saved connections" icon="key">
-      <div className="-m-5"><Table head={['Name', 'Authentication', 'Username', 'Credential', 'Status', 'Actions']} empty={!conns.length && 'No connections yet. Add one above.'}>
-        {conns.map((c) => <tr key={c.id}><Td>{c.name}</Td><Td>{AUTH[c.type]}</Td><Td>{c.user}</Td><Td c="font-mono text-xs">{c.detail}</Td><Td><Badge s={c.status === 'Tested' ? 'Success' : 'Default'} /></Td>
-          <Td><button className={ib} title="Delete" onClick={() => window.confirm(`Delete ${c.name}?`) && setConns((l) => l.filter((x) => x.id !== c.id))}><I n="trash" /></button></Td></tr>)}
-      </Table></div>
-    </Section>
+    {del && <ConfirmDialog title="Delete connection" danger confirmLabel="Delete" onConfirm={remove} onCancel={() => setDel(null)}>
+      Delete <b>{del.name}</b> ({del.username}@{del.host})? Its stored credentials are removed from the server. This cannot be undone.</ConfirmDialog>}
+
+    {forget && <ConfirmDialog title="Forget trusted host key" danger confirmLabel="Forget key" onConfirm={forgetKey} onCancel={() => setForget(null)}>
+      Only do this if you know the server's identity legitimately changed (for example it was reinstalled). The next test will ask you to verify and trust the new fingerprint.</ConfirmDialog>}
+
+    {trust && <Modal title={`Trust host key · ${trust.c.name}`} onClose={() => setTrust(null)} size="max-w-lg">
+      <TestResult t={trust.r} />
+      <div className="mt-4 flex justify-end gap-2"><button className={bs} onClick={() => setTrust(null)}>Cancel</button>
+        <button className={bp} onClick={() => { const x = trust; setTrust(null); testSaved(x.c, x.r.hostKey.fingerprint); }}><I n="shield" />Trust and test</button></div>
+    </Modal>}
+
+    {view && <Modal title={`Connection details · ${view.name}`} onClose={() => setView(null)} size="max-w-lg">
+      <dl className="grid grid-cols-[9rem_1fr] gap-x-4 gap-y-2.5 text-sm">
+        {[['Server', view.host], ['SSH port', view.port], ['Username', view.username], ['Authentication', AUTH[view.authType]],
+          ...(view.authType === 'key' ? [['Private key file', view.keyFilename || '—'], ['Passphrase', view.hasPassphrase ? 'Stored (encrypted)' : 'None']] : [['Password', 'Stored (encrypted)']]),
+          ['Status', <Badge s={view.status} />], ['Last result', view.statusDetail || '—'], ['Last tested', view.lastTested ? fmtDate(view.lastTested) : 'Never'], ['Created', fmtDate(view.createdAt)],
+          ['Host key', view.hostKey ? <span>{view.hostKey.type} {fp(view.hostKey.fingerprint)}<span className="mt-0.5 block text-xs text-muted-foreground">Trusted {fmtDate(view.hostKey.trustedAt)}</span></span> : 'Not trusted yet']]
+          .map(([k, v]) => <React.Fragment key={k}><dt className="text-muted-foreground">{k}</dt><dd className="min-w-0 break-words">{v}</dd></React.Fragment>)}
+      </dl>
+      <p className="mt-4 text-xs text-muted-foreground">Passwords and private keys are encrypted at rest and are never sent back to the browser.</p>
+      <div className="mt-4 flex flex-wrap justify-end gap-2">
+        {view.hostKey && <button className={bs} onClick={() => setForget(view)}><I n="shieldx" />Forget host key</button>}
+        <button className={bs} onClick={() => startEdit(view)}><I n="edit" />Edit</button>
+      </div>
+    </Modal>}
   </div>;
 }

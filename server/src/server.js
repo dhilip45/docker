@@ -7,6 +7,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { db, encrypt, decrypt, run, redact } = require('./lib');
 const migrate = require('./migrate');
+const registerConnections = require('./connections');
 
 const app = express();
 app.use(express.json({ limit: '100kb' }));
@@ -64,8 +65,8 @@ app.put('/api/config', h(async (req, res) => {
 
 app.get('/api/health', h(async (_, res) => {
   const c = await cfg();
-  try { const r = await run(c.dockerPath, ['version', '--format', '{{.Server.Version}}'], { timeout: 8000 }); res.json({ docker: r.code === 0 ? 'connected' : 'error', version: r.out.trim() }); }
-  catch { res.json({ docker: 'not found' }); }
+  try { const r = await run(c.dockerPath, ['version', '--format', '{{.Server.Version}}'], { timeout: 8000 }); res.json({ docker: r.code === 0 ? 'connected' : 'error', version: r.out.trim(), authRequired: !!process.env.API_TOKEN }); }
+  catch { res.json({ docker: 'not found', authRequired: !!process.env.API_TOKEN }); }
 }));
 
 // ---------- jobs: live log streaming (SSE) ----------
@@ -332,6 +333,9 @@ app.post('/api/push', h(async (req, res) => {
   })();
 }));
 app.get('/api/push/:id/logs', stream('push', 'pushes'));
+
+// ---------- CD: connections (SSH), dashboard summary, activity ----------
+registerConnections(app, { db, encrypt, decrypt, h, need, httpErr });
 
 // ---------- serve the built frontend (single-port deployment) ----------
 const dist = path.join(__dirname, '..', '..', 'client', 'dist');

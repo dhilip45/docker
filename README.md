@@ -99,8 +99,22 @@ The server mounts `/var/run/docker.sock`, which gives it full control of the hos
 
 ## Sidebar structure
 
-- **CI (Continuous Integration):** Dashboard, Create Build, Build History, Docker Images, Registry Credentials
-- **CD (Continuous Deployment):** Connections (SSH key or username/password; interface preview, Test/Save are simulated)
-- Configuration and Settings sit at the bottom of the sidebar; Settings is last. Drag the sidebar edge to resize it (drag far left to collapse to icons).
+- **Dashboard** (global: CI + CD overview, recent builds/deployments, server status, latest activity)
+- **CI (Continuous Integration):** CI Dashboard, Create Build, Build History, Docker Images, Registry Credentials
+- **CD (Continuous Deployment):** Connections, Deployments, Deployment History (the last two are placeholders until deploying is implemented)
+- **Configuration**, then **Settings** (always last). Drag the sidebar edge to resize (drag far left to collapse to icons; icons get tooltips).
 
-CI and CD expand and collapse independently, and the group containing the current page opens automatically.
+CI and CD expand and collapse independently, and the group containing the current page opens automatically. The current page is kept in the URL hash.
+
+## CD Connections (SSH)
+
+Add servers with **SSH Private Key** (PEM or OpenSSH, optional passphrase) or **Username / Password**.
+
+- **Test Connection** opens a real SSH session from the server container and reports: successful, authentication failed, host unreachable, timeout, host key not verified, or host key verification failed. It also checks whether Docker answers for that user.
+- **Save is only possible after a successful test** of the exact same settings (the server enforces this with a one-time, 10-minute test token).
+- **Host keys:** the first time a server is seen you must compare and confirm its SHA-256 fingerprint. It is then stored; a changed key is rejected and never trusted automatically. Forgetting a trusted key is an explicit action in the connection's details.
+- **Secrets:** private keys, passphrases and passwords are encrypted with AES-256-GCM (`CREDENTIAL_KEY`) and never returned by any API. They are not logged.
+- **Docker note:** Docker SSH contexts (`ssh://`) only support key-based authentication. Password connections use DockerBuild Manager's own SSH client and cannot be used as Docker contexts.
+- Set `API_TOKEN` before exposing the app: anyone who can open the UI can use saved connections. Use HTTPS on any shared network, since keys and passwords travel to the server when you test or save.
+
+API: `GET/POST /api/connections`, `GET/PUT/DELETE /api/connections/:id`, `POST /api/connections/test` (unsaved or in-progress edit), `POST /api/connections/:id/test`, `GET /api/connections/:id/status[?refresh=1]`, `DELETE /api/connections/:id/host-key`, `GET /api/cd/summary`, `GET /api/activity`. Existing databases are upgraded automatically on start (new tables use `IF NOT EXISTS`).
