@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { api, stream } from './api.js';
-import { I, inp, bp, bs, Badge, Section, Field, Term, Progress, PushPanel, ta } from './ui.jsx';
+import { I, inp, bp, bs, Badge, Section, Field, Term, Progress, PushPanel, ta, Select, Spinner, Dots } from './ui.jsx';
 
 const URL_RE = /^(git@[\w.-]+:[\w./-]+|https:\/\/[\w.-]+\/[\w./-]+)$/;
 const NO_REPO = { s: 'idle', m: '', branches: [], options: [], envExamples: [] };
@@ -20,7 +20,7 @@ const envCommand = (p) => `cp ${p} ${p.replace(/\.(example|sample)$/, '')}`;
 function RepoStatus({ repo, url, auth, onRecheck }) {
   if (!url) return null;
   if (auth === 'ssh' && url.startsWith('https://')) return <p className="text-xs text-critical mt-2">SSH key auth needs a git@ URL. Choose "None (public HTTPS)" for https:// URLs.</p>;
-  if (repo.s === 'checking') return <p className="text-xs text-muted-foreground mt-2 flex items-center gap-2"><i className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />Connecting to repository…</p>;
+  if (repo.s === 'checking') return <p className="text-xs text-muted-foreground mt-2 flex items-center gap-2"><Spinner s={12} />Connecting to repository<Dots /></p>;
   if (repo.s === 'ok') return <p className="text-xs text-healthy mt-2 flex items-center gap-2"><i className="w-2 h-2 rounded-full bg-healthy" />{repo.m}<button type="button" className="underline text-muted-foreground" onClick={onRecheck}>Recheck</button></p>;
   if (repo.s === 'bad') return <p className="text-xs text-critical mt-2 break-all flex items-start gap-2"><i className="w-2 h-2 mt-1 rounded-full bg-critical shrink-0" /><span>{repo.m} <button type="button" className="underline text-muted-foreground" onClick={onRecheck}>Retry</button></span></p>;
   return null;
@@ -112,15 +112,20 @@ export default function CreateBuild({ ports, savePorts, toast }) {
   };
 
   const build = async () => {
-    if (!validate()) { toast('Fix the highlighted fields before building.'); return; }
+    if (!validate()) { toast.warning('Fix the highlighted fields before building.', { title: 'Check the form' }); return; }
     setBs({ status: 'Running', p: 3, logs: [] }); setBuilt(null);
+    const tid = toast.loading(`${f.image}:${f.tag}`, { title: 'Build started' });
     try {
       const r = await api('/builds', { method: 'POST', body: { url: f.url, branch: f.branch, folder: f.folder, dockerfile: f.dockerfile, context: f.context, image: f.image, tag: f.tag, buildArgs: f.args.split('\n').map((s) => s.trim()).filter(Boolean), envKeys, preCommands, token: f.auth === 'token' ? f.token : undefined } });
       const target = { image: f.image, tag: f.tag, id: r.id };
       es.current = stream(`/builds/${r.id}/logs`,
         (l) => setBs((s) => { const p = progress(l); return { ...s, p: p == null ? s.p : Math.max(s.p, p), logs: [...s.logs, l] }; }),
-        (st) => { setBs((s) => ({ ...s, status: st, p: st === 'Success' ? 100 : s.p })); if (st === 'Success') setBuilt(target); });
-    } catch (e) { setBs({ status: 'Failed', p: 0, logs: ['ERROR: ' + e.message] }); toast(e.message); }
+        (st) => {
+          setBs((s) => ({ ...s, status: st, p: st === 'Success' ? 100 : s.p }));
+          if (st === 'Success') { setBuilt(target); toast.update(tid, `${target.image}:${target.tag} is ready. It has not been pushed.`, 'success', { title: 'Build complete' }); }
+          else toast.update(tid, 'Open the build log for the failing step.', 'error', { title: 'Build failed' });
+        });
+    } catch (e) { setBs({ status: 'Failed', p: 0, logs: ['ERROR: ' + e.message] }); toast.update(tid, e.message, 'error', { title: 'Could not start build' }); }
   };
 
   const tree = [['app-src/', 'folder'], ['Dockerfile', 'file'], ['.env.example', 'file'], ['docker-compose.yaml', 'file']];
@@ -137,10 +142,10 @@ export default function CreateBuild({ ports, savePorts, toast }) {
             </div>
             <Field label="Branch" err={err.branch} hint={repo.s === 'ok' ? `${repo.branches.length} found in the repository` : 'Branches load after you enter the URL'}>
               {repo.s === 'ok'
-                ? <select className={inp} value={f.branch} onChange={(e) => { set('branch', e.target.value); inspect(e.target.value); }}>{repo.branches.map((b) => <option key={b} value={b}>{b}</option>)}</select>
+                ? <Select value={f.branch} options={repo.branches} onChange={(v) => { set('branch', v); inspect(v); }} />
                 : <input className={inp} value={f.branch} onChange={(e) => set('branch', e.target.value)} />}
             </Field>
-            <Field label="Authentication method"><select className={inp} value={f.auth} onChange={(e) => set('auth', e.target.value)}>{Object.entries(AUTH).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></Field>
+            <Field label="Authentication method"><Select value={f.auth} onChange={(v) => set('auth', v)} options={Object.entries(AUTH).map(([k, v]) => ({ value: k, label: v }))} /></Field>
             {f.auth === 'token' && <div className="sm:col-span-2"><Field label="Access token" err={err.token} hint="Kept in memory for this build only. Never saved."><input type="password" autoComplete="off" className={inp} value={f.token} onChange={(e) => set('token', e.target.value)} /></Field></div>}
           </div>
         </Section>
@@ -186,7 +191,7 @@ export default function CreateBuild({ ports, savePorts, toast }) {
         </Section>
 
         <Section icon="play" title="Build image" desc="Required. Building never pushes." right={<Badge s={bs_.status} />}>
-          <button className={bp + ' mb-3'} disabled={bs_.status === 'Running'} onClick={build}><I n="play" s={14} />Build image</button>
+          <button className={bp + ' mb-3'} disabled={bs_.status === 'Running'} onClick={build}>{bs_.status === 'Running' ? <Spinner s={14} /> : <I n="play" s={14} />}{bs_.status === 'Running' ? 'Building…' : 'Build image'}</button>
           <Progress v={bs_.status === 'Running' && bs_.p <= 3 ? null : bs_.p} s={bs_.status} />
           <div className="text-xs text-muted-foreground my-2">{bs_.status === 'Idle' ? 'Ready' : `${bs_.p}%`}</div>
           <Term lines={bs_.logs} />

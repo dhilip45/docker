@@ -5,13 +5,30 @@ const fs = require('fs/promises');
 const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
-const { db, encrypt, decrypt, run, redact } = require('./lib');
-const migrate = require('./migrate');
+const { encrypt, decrypt, run, redact } = require('./lib');
+const store = require('./store');
+const logger = require('./logger');
 const registerConnections = require('./connections');
+
+const L = { app: logger('app', 'server'), http: logger('http', 'api'), store: logger('storage', store.mode), build: logger('ci', 'builds'), push: logger('ci', 'push'),
+  git: logger('ci', 'git'), img: logger('ci', 'images'), cred: logger('ci', 'credentials') };
+// DB state: with MySQL disabled storage is ready immediately; with MySQL enabled it is ready once the schema is applied.
+const state = { ready: !store.enabled, error: null };
 
 const app = express();
 app.use(express.json({ limit: '100kb' }));
 app.use(cors({ origin: process.env.CORS_ORIGIN || '*' }));
+
+// One line per API write (and per request at LOG_LEVEL=debug). Health polling and reads stay quiet by default.
+app.use('/api', (req, res, next) => {
+  const t0 = Date.now();
+  res.on('finish', () => {
+    const write = req.method !== 'GET' && req.method !== 'OPTIONS';
+    const lvl = res.statusCode >= 500 ? 'error' : res.statusCode >= 400 ? 'warn' : write ? 'info' : 'debug';
+    L.http[lvl](req.method.toLowerCase(), `${req.originalUrl.split('?')[0]} ${res.statusCode} ${Date.now() - t0}ms`);
+  });
+  next();
+});
 
 // ---------- helpers ----------
 const httpErr = (status, message) => Object.assign(new Error(message), { status });
@@ -45,9 +62,8 @@ const DEF = () => ({
 });
 const cfg = async () => {
   try {
-    const [r] = await db.query('SELECT k,v FROM settings');
-    return { ...DEF(), ...Object.fromEntries(r.map((x) => [x.k, x.v])) };
-  } catch (e) { console.error('Settings unavailable, using defaults:', e.message); return DEF(); }
+    return { ...DEF(), ...(await store.settings.all()) };
+  } catch (e) { L.store.warn('settings', `unavailable, using defaults: ${e.message}`); return DEF(); }
 };
 app.get('/api/config', h(async (_, res) => res.json(await cfg())));
 app.put('/api/config', h(async (req, res) => {
@@ -59,15 +75,19 @@ app.put('/api/config', h(async (req, res) => {
   if (b.defaultBranch != null) { need(RE.branch.test(b.defaultBranch), 'Invalid default branch'); out.defaultBranch = b.defaultBranch; }
   if (b.defaultTag != null) { need(RE.tag.test(b.defaultTag), 'Invalid default tag'); out.defaultTag = b.defaultTag; }
   if (b.workspace != null) { need(path.isAbsolute(b.workspace), 'workspace must be an absolute path'); out.workspace = path.normalize(b.workspace); }
-  for (const [k, v] of Object.entries(out)) await db.query('INSERT INTO settings (k,v) VALUES (?,?) ON DUPLICATE KEY UPDATE v=VALUES(v)', [k, v]);
+  for (const [k, v] of Object.entries(out)) await store.settings.set(k, v);
   res.json(await cfg());
 }));
 
 app.get('/api/health', h(async (_, res) => {
   const c = await cfg();
-  try { const r = await run(c.dockerPath, ['version', '--format', '{{.Server.Version}}'], { timeout: 8000 }); res.json({ docker: r.code === 0 ? 'connected' : 'error', version: r.out.trim(), authRequired: !!process.env.API_TOKEN }); }
-  catch { res.json({ docker: 'not found', authRequired: !!process.env.API_TOKEN }); }
+  const base = { authRequired: !!process.env.API_TOKEN, storage: { mode: store.mode, mysql: store.enabled, ready: state.ready, error: state.error } };
+  try { const r = await run(c.dockerPath, ['version', '--format', '{{.Server.Version}}'], { timeout: 8000 }); res.json({ ...base, docker: r.code === 0 ? 'connected' : 'error', version: r.out.trim() }); }
+  catch { res.json({ ...base, docker: 'not found' }); }
 }));
+
+// While MySQL is still starting, data routes answer 503 instead of failing with a database error.
+app.use('/api', (req, res, next) => (state.ready || req.path === '/health' ? next() : res.status(503).json({ error: state.error || 'Storage is starting, try again in a moment' })));
 
 // ---------- jobs: live log streaming (SSE) ----------
 const jobs = new Map();
@@ -82,7 +102,7 @@ const stream = (key, table) => h(async (req, res) => {
   const k = `${key}-${+req.params.id}`, j = jobs.get(k);
   res.set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
   if (!j) {
-    const [[row]] = await db.query(`SELECT status,log FROM ${table} WHERE id=?`, [req.params.id]);
+    const row = await store.logOf(table === 'builds' ? 'build' : 'push', +req.params.id);
     if (!row) throw httpErr(404, 'Not found');
     (row.log || '').split('\n').forEach((line) => res.write(`data: ${JSON.stringify({ line })}\n\n`));
     return res.end(`event: end\ndata: ${JSON.stringify({ status: row.status })}\n\n`);
@@ -139,7 +159,7 @@ app.post('/api/git/inspect', h(async (req, res) => {
   need(!branch || RE.branch.test(branch), 'Invalid branch');
   const secrets = [token, token && Buffer.from('x-access-token:' + token).toString('base64')];
   const auth = gitAuth(token);
-  const fail = (out) => res.json({ ok: false, message: redact(out.trim().slice(-300), secrets) });
+  const fail = (out) => { L.git.warn('inspect', `${url.replace(/\/\/[^@/]*@/, '//***@')} unreachable`); res.json({ ok: false, message: redact(out.trim().slice(-300), secrets) }); };
 
   const ls = await run('git', [...auth, 'ls-remote', '--symref', '--', url, 'HEAD', 'refs/heads/*'], { env: gitEnv, timeout: 30e3 });
   if (ls.code) return fail(ls.out);
@@ -185,7 +205,8 @@ async function runBuild(id, b, token) {
   const dir = path.join(c.workspace, key), t0 = Date.now();
   let status = 'Failed';
   try {
-    await db.query('UPDATE builds SET status="Running" WHERE id=?', [id]);
+    await store.builds.update(id, { status: 'Running' });
+    L.build.info('start', `#${id} ${b.image}:${b.tag} from ${b.repo}@${b.branch}`);
     await fs.mkdir(dir, { recursive: true, mode: 0o700 });
     const src = path.join(dir, 'src');
     log(`$ git clone --depth 1 --branch ${b.branch} ${b.url.replace(/\/\/[^@/]*@/, '//***@')}`);
@@ -210,10 +231,12 @@ async function runBuild(id, b, token) {
     r = await run(c.dockerPath, args, { onLine: log, cwd: ctx });
     if (r.code) throw new Error(`docker build exited with code ${r.code}`);
     status = 'Success'; log(`Successfully built ${b.image}:${b.tag}. The image has NOT been pushed.`);
-  } catch (e) { log(`ERROR: ${e.message}`); }
+  } catch (e) { log(`ERROR: ${e.message}`); L.build.error('fail', `#${id} ${e.message}`); }
   finally {
     if (process.env.KEEP_WORKSPACE !== 'true') await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
-    await db.query('UPDATE builds SET status=?, duration_s=?, log=? WHERE id=?', [status, Math.round((Date.now() - t0) / 1000), j.lines.join('\n'), id]);
+    const secs = Math.round((Date.now() - t0) / 1000);
+    await store.builds.update(id, { status, duration_s: secs, log: j.lines.join('\n') }).catch((e) => L.store.error('save', `build #${id} result not saved: ${e.message}`));
+    if (status === 'Success') L.build.info('done', `#${id} ${b.image}:${b.tag} built in ${secs}s`);
     finish(key, j, status);
   }
 }
@@ -221,31 +244,20 @@ async function runBuild(id, b, token) {
 app.post('/api/builds', h(async (req, res) => {
   const b = parseBuild(req.body), ports = await cfg();
   const files = genFiles({ ...b, envKeys: b.envKeys }, ports);
-  const [r] = await db.query('INSERT INTO builds (repo,url,branch,folder,dockerfile,context_dir,image,tag,files_json) VALUES (?,?,?,?,?,?,?,?,?)',
-    [b.repo, b.url, b.branch, b.folder, b.dockerfile, b.context, b.image, b.tag, JSON.stringify(files)]);
-  newJob(`build-${r.insertId}`);
-  schedule(() => runBuild(r.insertId, b, b.token));   // token lives in memory only, never stored
-  res.status(202).json({ id: r.insertId, status: 'Queued' });
+  const id = await store.builds.add({ repo: b.repo, url: b.url, branch: b.branch, folder: b.folder, dockerfile: b.dockerfile, context_dir: b.context, image: b.image, tag: b.tag, files_json: files });
+  newJob(`build-${id}`);
+  L.build.info('queue', `#${id} ${b.image}:${b.tag} (${active}/${MAX} running, ${queue.length} waiting)`);
+  schedule(() => runBuild(id, b, b.token));   // token lives in memory only, never stored
+  res.status(202).json({ id, status: 'Queued' });
 }));
-app.get('/api/builds', h(async (req, res) => {
-  const w = [], p = [], { status, repo, date, q } = req.query;
-  if (status) { w.push('status=?'); p.push(status); }
-  if (repo) { w.push('repo=?'); p.push(repo); }
-  if (date) { w.push('DATE(created_at)=?'); p.push(date); }
-  if (q) { w.push('(image LIKE ? OR id=?)'); p.push(`%${q}%`, +q || 0); }
-  const [rows] = await db.query(`SELECT id,repo,branch,folder,dockerfile,image,tag,status,duration_s,created_at FROM builds ${w.length ? 'WHERE ' + w.join(' AND ') : ''} ORDER BY id DESC LIMIT 200`, p);
-  res.json(rows);
-}));
+app.get('/api/builds', h(async (req, res) => res.json(await store.builds.list(req.query))));
 app.get('/api/builds/:id', h(async (req, res) => {
-  const [[b]] = await db.query('SELECT * FROM builds WHERE id=?', [req.params.id]);
+  const b = await store.builds.get(+req.params.id);
   b ? res.json(b) : res.status(404).json({ error: 'Not found' });
 }));
 app.get('/api/builds/:id/logs', stream('build', 'builds'));
 app.get('/api/dashboard', h(async (_, res) => {
-  const [[s]] = await db.query('SELECT COUNT(*) total, SUM(status="Success") success, SUM(status="Failed") failed, SUM(status="Running") running FROM builds');
-  const [recent] = await db.query('SELECT id,repo,branch,image,tag,status,created_at FROM builds ORDER BY id DESC LIMIT 8');
-  const [repos] = await db.query('SELECT repo, MAX(created_at) last FROM builds GROUP BY repo ORDER BY last DESC LIMIT 5');
-  res.json({ ...s, recent, repos });
+  res.json({ ...(await store.builds.stats()), recent: await store.builds.recent(8), repos: await store.builds.repos(5) });
 }));
 
 // ---------- local images ----------
@@ -257,7 +269,9 @@ app.get('/api/images', h(async (_, res) => {
 app.delete('/api/images/:id', h(async (req, res) => {
   need(RE.imgId.test(req.params.id), 'Invalid image id');
   const c = await cfg(); const r = await run(c.dockerPath, ['rmi', req.params.id], { timeout: 60e3 });
-  r.code ? res.status(409).json({ error: r.out.trim().slice(-300) }) : res.json({ ok: true });
+  if (r.code) return res.status(409).json({ error: r.out.trim().slice(-300) });
+  L.img.info('remove', req.params.id);
+  res.json({ ok: true });
 }));
 
 // ---------- credentials ----------
@@ -267,26 +281,27 @@ const credBody = (b, partial) => {
   need(/^[\w.-]+(:\d+)?(\/[\w.-]+)*$/.test(b.url || ''), 'Invalid registry URL'); need(b.username, 'Username required');
   if (!partial) need(b.secret, 'Access token / password required');
 };
-app.get('/api/credentials', h(async (_, res) => { const [r] = await db.query('SELECT * FROM credentials ORDER BY id'); res.json(r.map(pub)); }));
+app.get('/api/credentials', h(async (_, res) => res.json((await store.creds.list()).map(pub))));
 app.post('/api/credentials', h(async (req, res) => {
   const b = req.body; credBody(b);
-  const [[{ n }]] = await db.query('SELECT COUNT(*) n FROM credentials');
-  const [r] = await db.query('INSERT INTO credentials (name,type,url,username,secret_enc,is_default) VALUES (?,?,?,?,?,?)', [b.name, b.type, b.url, b.username, encrypt(b.secret), n === 0]);
-  res.status(201).json({ id: r.insertId });
+  const first = (await store.creds.count()) === 0;
+  const id = await store.creds.add({ name: b.name, type: b.type, url: b.url, username: b.username, secret_enc: encrypt(b.secret), is_default: first ? 1 : 0 });
+  L.cred.info('create', `saved "${b.name}" (${b.type})`);
+  res.status(201).json({ id });
 }));
 app.put('/api/credentials/:id', h(async (req, res) => {
   const b = req.body; credBody(b, true);
-  await db.query('UPDATE credentials SET name=?,type=?,url=?,username=?' + (b.secret ? ',secret_enc=?' : '') + ' WHERE id=?', [b.name, b.type, b.url, b.username, ...(b.secret ? [encrypt(b.secret)] : []), req.params.id]);
+  need(await store.creds.get(+req.params.id), 'Credential not found');
+  await store.creds.update(+req.params.id, { name: b.name, type: b.type, url: b.url, username: b.username, ...(b.secret ? { secret_enc: encrypt(b.secret) } : {}) });
+  L.cred.info('update', `updated "${b.name}"`);
   res.json({ ok: true });
 }));
-app.delete('/api/credentials/:id', h(async (req, res) => { await db.query('DELETE FROM credentials WHERE id=?', [req.params.id]); res.json({ ok: true }); }));
-app.put('/api/credentials/:id/default', h(async (req, res) => {
-  await db.query('UPDATE credentials SET is_default = (id=?)', [req.params.id]); res.json({ ok: true });
-}));
+app.delete('/api/credentials/:id', h(async (req, res) => { await store.creds.remove(+req.params.id); L.cred.info('delete', `removed credential #${+req.params.id}`); res.json({ ok: true }); }));
+app.put('/api/credentials/:id/default', h(async (req, res) => { await store.creds.setDefault(+req.params.id); res.json({ ok: true }); }));
 
 // docker login inside a throwaway config dir so host credentials are never touched
 async function withLogin(credId, fn) {
-  const [[c]] = await db.query('SELECT * FROM credentials WHERE id=?', [credId]);
+  const c = await store.creds.get(+credId);
   if (!c) throw httpErr(404, 'Credential not found');
   const secret = decrypt(c.secret_enc), cfgDir = await fs.mkdtemp(path.join(os.tmpdir(), 'dbm-'));
   const d = (await cfg()).dockerPath;
@@ -296,14 +311,17 @@ async function withLogin(credId, fn) {
   } finally { await fs.rm(cfgDir, { recursive: true, force: true }).catch(() => {}); }
 }
 app.post('/api/credentials/:id/test', h(async (req, res) => {
-  await withLogin(req.params.id, async ({ login, secret }) => res.json({ ok: login.code === 0, message: redact(login.out.trim().slice(-300), [secret]) }));
+  await withLogin(req.params.id, async ({ c, login, secret }) => {
+    L.cred[login.code === 0 ? 'info' : 'warn']('test', `login to ${c.url} as ${c.username} ${login.code === 0 ? 'succeeded' : 'failed'}`);
+    res.json({ ok: login.code === 0, message: redact(login.out.trim().slice(-300), [secret]) });
+  });
 }));
 
 // ---------- push (manual only) ----------
 app.post('/api/push', h(async (req, res) => {
   const { image, tag, credentialId } = req.body;
   need(RE.image.test(image || '') && RE.tag.test(tag || ''), 'Invalid image or tag');
-  const [[c]] = await db.query('SELECT * FROM credentials WHERE id=?', [credentialId]);
+  const c = await store.creds.get(+credentialId);
   need(c, 'Select a saved credential');
   const hub = c.type === 'Docker Hub' || c.type === 'GitHub Container Registry';
   const host = c.type === 'Docker Hub' ? 'docker.io' : c.url;
@@ -311,9 +329,10 @@ app.post('/api/push', h(async (req, res) => {
   const d = (await cfg()).dockerPath;
   const chk = await run(d, ['image', 'inspect', `${image}:${tag}`], { timeout: 15e3 });
   need(chk.code === 0, 'Image not found locally. Build it first.');
-  const [r] = await db.query('INSERT INTO pushes (image_ref,credential_id) VALUES (?,?)', [ref, c.id]);
-  const key = `push-${r.insertId}`, j = newJob(key);
-  res.status(202).json({ id: r.insertId, ref });
+  const pid = await store.pushes.add({ image_ref: ref, credential_id: c.id });
+  const key = `push-${pid}`, j = newJob(key);
+  L.push.info('start', `#${pid} ${ref}`);
+  res.status(202).json({ id: pid, ref });
   (async () => {
     let status = 'Failed';
     try {
@@ -327,15 +346,16 @@ app.post('/api/push', h(async (req, res) => {
         if ((await run(dockerPath, ['--config', cfgDir, 'push', ref], { onLine: log })).code) throw new Error('docker push failed');
         status = 'Success'; log(`Pushed ${ref}`);
       });
-    } catch (e) { emit(j, `ERROR: ${redact(e.message, [])}`); }
-    await db.query('UPDATE pushes SET status=?, log=? WHERE id=?', [status, j.lines.join('\n'), r.insertId]);
+    } catch (e) { emit(j, `ERROR: ${redact(e.message, [])}`); L.push.error('fail', `#${pid} ${e.message}`); }
+    await store.pushes.update(pid, { status, log: j.lines.join('\n') }).catch((e) => L.store.error('save', `push #${pid} result not saved: ${e.message}`));
+    if (status === 'Success') L.push.info('done', `#${pid} pushed ${ref}`);
     finish(key, j, status);
   })();
 }));
 app.get('/api/push/:id/logs', stream('push', 'pushes'));
 
 // ---------- CD: connections (SSH), dashboard summary, activity ----------
-registerConnections(app, { db, encrypt, decrypt, h, need, httpErr });
+registerConnections(app, { store, encrypt, decrypt, h, need, httpErr });
 
 // ---------- serve the built frontend (single-port deployment) ----------
 const dist = path.join(__dirname, '..', '..', 'client', 'dist');
@@ -346,24 +366,32 @@ if (require('fs').existsSync(dist)) {
 
 // ---------- errors ----------
 app.use((e, req, res, _next) => {
-  if (!e.status) console.error(e);
+  if (!e.status) L.app.error('unhandled', `${req.method} ${req.path}: ${e.message}`);
   res.status(e.status || 500).json({ error: e.status ? e.message : 'Internal server error' });
 });
+process.on('unhandledRejection', (e) => L.app.error('rejection', e && e.message ? e.message : e));
+process.on('uncaughtException', (e) => { L.app.error('crash', e.message); process.exit(1); });
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-async function migrateWithRetry() {
+async function prepareStorage() {
   for (let i = 1; ; i++) {
-    try { return await migrate(); }
-    catch (e) { if (i >= 60) throw e; console.log(`Waiting for MySQL (${i}/60): ${e.message}`); await sleep(3000); }
+    try { await store.init(); return; }
+    catch (e) {
+      state.error = e.message;
+      if (i >= 60) throw e;
+      if (i === 1 || i % 10 === 0) L.store.warn('wait', `MySQL not reachable yet (attempt ${i}/60): ${e.message}`);
+      await sleep(3000);
+    }
   }
 }
 
-// Listen first so the port always answers (/api/health works before the DB is ready); prepare the DB in the background.
+// Listen first so the port always answers (/api/health works before the DB is ready); prepare storage in the background.
 const port = +process.env.PORT || 5000, host = process.env.HOST || '127.0.0.1';
-app.listen(port, host, () => console.log(`DockerBuild Manager listening on http://${host}:${port}`));
+app.listen(port, host, () => L.app.info('listen', `http://${host}:${port}`));
 
-migrateWithRetry().then(async () => {
+prepareStorage().then(async () => {
   // Builds interrupted by a restart cannot resume; mark them failed.
-  await db.query('UPDATE builds SET status="Failed" WHERE status IN ("Queued","Running")');
-  console.log('Ready');
-}).catch((e) => { console.error('Startup failed:', e.message); process.exit(1); });
+  await store.builds.failInterrupted();
+  state.ready = true; state.error = null;
+  L.store.info('ready', store.enabled ? `MySQL ${process.env.DB_HOST || '127.0.0.1'}:${+process.env.DB_PORT || 3306}/${process.env.DB_NAME || 'dockerbuild'}` : 'MySQL disabled, keeping data in session memory (lost on restart)');
+}).catch((e) => { L.store.error('start', `failed: ${e.message}`); process.exit(1); });

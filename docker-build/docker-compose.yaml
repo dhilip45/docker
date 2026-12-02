@@ -3,11 +3,18 @@
 #   server (API) -> http://localhost:${SERVER_PORT}   default 5000
 # Change a port in ONE place: the .env file (see .env.example).
 # Start: docker compose up -d --build     (or ./run.sh)
+#
+# MySQL is a feature flag (ENABLE_MYSQL in .env):
+#   true  -> the mysql service starts and all data is saved in it
+#   false -> no database container; data is kept in server memory for the session
+# ./run.sh picks the right compose profile for you. With plain `docker compose`, set
+# COMPOSE_PROFILES=mysql in .env together with ENABLE_MYSQL=true (leave it empty when false).
 version: "3.8"
 
 services:
   mysql:
     image: mysql:8.4
+    profiles: ["mysql"]
     restart: unless-stopped
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-dbm_root_change_me}
@@ -25,8 +32,6 @@ services:
   server:
     build: ./server
     restart: unless-stopped
-    depends_on:
-      - mysql
     ports:
       - "${SERVER_PORT:-5000}:${SERVER_PORT:-5000}"
     environment:
@@ -34,6 +39,8 @@ services:
       CLIENT_PORT: ${CLIENT_PORT:-3000}
       HOST: 0.0.0.0
       API_TOKEN: ${API_TOKEN:-}
+      ENABLE_MYSQL: ${ENABLE_MYSQL:-true}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
       DB_HOST: mysql
       DB_PORT: "3306"
       DB_USER: dockerbuild

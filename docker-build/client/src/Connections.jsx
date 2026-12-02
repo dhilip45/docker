@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
-import { api, useLoad, fmtDate } from './api.js';
-import { I, inp, bp, bs, ib, cn, Badge, Td, Table, Section, Modal, ConfirmDialog, Skel, Empty, Progress, Spinner, ErrBox } from './ui.jsx';
+import { api, useApi, fmtDate } from './api.js';
+import { I, inp, bp, bs, ib, cn, Badge, Td, Table, Section, Modal, ConfirmDialog, Empty, Progress, Spinner, ErrBox, Select, ConnectViz, Dots } from './ui.jsx';
 
 const AUTH = { key: 'SSH Private Key', password: 'Username / Password' };
 const AUTH_SHORT = { key: 'SSH key', password: 'Password' };
@@ -44,13 +44,13 @@ const Secret = ({ id, value, onChange, invalid, autoComplete = 'new-password', p
 };
 const fp = (k) => <code className="break-all rounded bg-muted px-1.5 py-0.5 font-mono text-xs">{k}</code>;
 
-function TestResult({ t, onTrust }) {
+function TestResult({ t, onTrust, target }) {
   if (!t) return null;
-  if (t.s === 'testing') return <div role="status" className={cn('flex items-center gap-2 rounded-lg border px-3 py-2.5 text-sm animate-drop', TONE.info)}><Spinner />Connecting…</div>;
-  const [title, ic, tone] = RES[t.state] || RES.error;
-  return <div role="status" className={cn('animate-drop rounded-lg border px-3 py-2.5 text-sm', TONE[tone])}>
-    <div className="flex items-center gap-2 font-medium"><I n={ic} s={16} />{title}</div>
-    <p className="mt-1 text-foreground/80">{t.message}</p>
+  if (t.s === 'testing') return <div className={cn('rounded-lg border px-4 py-3.5', TONE.info)}><ConnectViz state="connecting" target={target} /></div>;
+  const [title, , tone] = RES[t.state] || RES.error;
+  const viz = t.state === 'ok' ? 'ok' : t.state === 'hostkey_unverified' ? 'warn' : 'fail';
+  return <div className={cn('animate-drop rounded-lg border px-4 py-3.5 text-sm', TONE[tone])}>
+    <ConnectViz state={viz} target={target} title={title} detail={t.message} />
     {t.dockerNote && <p className="mt-1 text-xs text-foreground/70">{t.dockerNote}</p>}
     {t.hostKey && <div className="mt-2 space-y-1 text-xs text-foreground/80">
       <div>Server host key ({t.hostKey.type}): {fp(t.hostKey.fingerprint)}</div>
@@ -61,8 +61,10 @@ function TestResult({ t, onTrust }) {
   </div>;
 }
 
+const Connecting = () => <span className="inline-flex items-center gap-1.5 rounded-md border border-info/30 bg-info/10 px-2 py-0.5 text-xs font-medium text-info"><Spinner s={12} />Connecting<Dots /></span>;
+
 export default function Connections({ toast, health }) {
-  const list = useLoad(() => api('/connections'));
+  const list = useApi('/connections');
   const [f, setF] = useState(blank), [err, setErr] = useState({}), [test, setTest] = useState(null), [token, setToken] = useState(null);
   const [editing, setEditing] = useState(null), [saving, setSaving] = useState(false);
   const [read, setRead] = useState(null), [drag, setDrag] = useState(false);
@@ -140,6 +142,7 @@ export default function Connections({ toast, health }) {
     try {
       const r = await api('/connections/test', { method: 'POST', body: payload(trustFingerprint ? { trustFingerprint } : {}) });
       setTest(r); setToken(r.testToken || null);
+      if (r.state === 'ok') toast.success(r.dockerVersion ? `Docker ${r.dockerVersion} is available on the server.` : r.message, { title: 'Connected', duration: 3000 });
       if (orig) list.reload();
     } catch (e) { showApiError(e.message); }
   };
@@ -150,9 +153,9 @@ export default function Connections({ toast, health }) {
     try {
       const body = payload({ testToken: token });
       await api(orig ? `/connections/${orig.id}` : '/connections', { method: orig ? 'PUT' : 'POST', body });
-      toast(orig ? `Connection "${f.name.trim()}" updated.` : `Connection "${f.name.trim()}" saved.`, 'success');
+      toast.success(`${f.user.trim()}@${f.host.trim()}:${f.port} is ready for deployments.`, { title: orig ? `"${f.name.trim()}" updated` : `"${f.name.trim()}" saved` });
       reset(); list.reload();
-    } catch (e) { setTest(null); setToken(null); showApiError(e.message); toast(e.message, 'error'); }
+    } catch (e) { setTest(null); setToken(null); showApiError(e.message); toast.error(e.message, { title: 'Could not save connection' }); }
     finally { setSaving(false); }
   };
 
@@ -165,16 +168,18 @@ export default function Connections({ toast, health }) {
   // ---- saved connections ----
   const testSaved = async (c, trustFingerprint) => {
     setBusy((b) => ({ ...b, [c.id]: true }));
+    const id = toast.loading(`${c.username}@${c.host}:${c.port}`, { title: `Connecting to ${c.name}` });
     try {
       const r = await api(`/connections/${c.id}/test`, { method: 'POST', body: trustFingerprint ? { trustFingerprint } : {} });
-      if (r.state === 'hostkey_unverified') setTrust({ c, r });
-      else toast(r.state === 'ok' ? `${c.name}: connection successful.` : `${c.name}: ${r.message}`, r.state === 'ok' ? 'success' : 'error');
+      if (r.state === 'hostkey_unverified') { toast.update(id, 'Verify the server host key to continue.', 'warning', { title: 'Host key not trusted yet' }); setTrust({ c, r }); }
+      else if (r.state === 'ok') toast.update(id, r.dockerNote ? 'SSH works, but Docker was not detected.' : r.message, r.dockerNote ? 'warning' : 'success', { title: `${c.name} connected` });
+      else toast.update(id, r.message, r.state === 'auth_failed' ? 'warning' : 'error', { title: RES[r.state]?.[0] || 'Connection failed' });
       list.reload();
-    } catch (e) { toast(e.message, 'error'); }
+    } catch (e) { toast.update(id, e.message, 'error', { title: 'Test failed' }); }
     finally { setBusy((b) => ({ ...b, [c.id]: false })); }
   };
-  const remove = async () => { await api(`/connections/${del.id}`, { method: 'DELETE' }); toast(`Connection "${del.name}" deleted.`, 'success'); if (orig?.id === del.id) reset(); setDel(null); list.reload(); };
-  const forgetKey = async () => { await api(`/connections/${forget.id}/host-key`, { method: 'DELETE' }); toast('Trusted host key removed. Test the connection to trust the current key.', 'info'); setForget(null); setView(null); list.reload(); };
+  const remove = async () => { await api(`/connections/${del.id}`, { method: 'DELETE' }); toast.success(`${del.username}@${del.host} and its stored credentials were removed.`, { title: `"${del.name}" deleted` }); if (orig?.id === del.id) reset(); setDel(null); list.reload(); };
+  const forgetKey = async () => { await api(`/connections/${forget.id}/host-key`, { method: 'DELETE' }); toast.info('Test the connection to verify and trust the current key.', { title: 'Host key removed' }); setForget(null); setView(null); list.reload(); };
 
   const shown = conns.filter((c) => (!flt || c.status === flt) && (!q || `${c.name} ${c.host} ${c.username}`.toLowerCase().includes(q.toLowerCase())));
   const needsTest = targetChanged;
@@ -192,7 +197,7 @@ export default function Connections({ toast, health }) {
         <F id="c-port" label="SSH Port" err={err.port}><input id="c-port" className={inp} inputMode="numeric" placeholder="22" value={f.port} onChange={(e) => set('port', e.target.value.replace(/\D/g, '').slice(0, 5))} aria-invalid={!!err.port || undefined} /></F>
         <F id="c-user" label="Username" err={err.user}><input id="c-user" className={inp} placeholder="e.g. ubuntu" autoComplete="off" value={f.user} onChange={(e) => set('user', e.target.value)} aria-invalid={!!err.user || undefined} /></F>
         <div className="sm:col-span-2"><F id="c-type" label="Authentication Type">
-          <select id="c-type" className={inp} value={f.type} onChange={(e) => changeType(e.target.value)}>{Object.entries(AUTH).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></F></div>
+          <Select id="c-type" value={f.type} onChange={changeType} options={Object.entries(AUTH).map(([k, v]) => ({ value: k, label: v }))} /></F></div>
 
         {f.type === 'key' && <div key="key" className="grid animate-drop gap-4 sm:col-span-2">
           <F id="c-key" label="Upload Private Key" err={err.key} hint="PEM and OpenSSH private key formats. The key is encrypted before it is stored and never shown again.">
@@ -225,7 +230,7 @@ export default function Connections({ toast, health }) {
       </div>
 
       {err.form && <p role="alert" className="mt-4 max-w-3xl rounded-lg border border-critical/30 bg-critical/10 px-3 py-2 text-sm text-critical">{err.form}</p>}
-      <div className="mt-5 max-w-3xl"><TestResult t={test} onTrust={(fingerprint) => runTest(fingerprint)} /></div>
+      <div className="mt-5 max-w-3xl"><TestResult t={test} target={`${f.user.trim() || 'user'}@${f.host.trim() || 'host'}:${f.port || 22}`} onTrust={(fingerprint) => runTest(fingerprint)} /></div>
 
       <div className="mt-5 flex flex-wrap items-center gap-3">
         <button type="button" className={bs} onClick={() => runTest()} disabled={test?.s === 'testing'}>{test?.s === 'testing' ? <Spinner /> : <I n="plug" />}Test Connection</button>
@@ -238,18 +243,17 @@ export default function Connections({ toast, health }) {
       right={<div className="flex flex-wrap items-center gap-2">
         <div className="relative w-48"><span className="pointer-events-none absolute left-2.5 top-2.5 text-muted-foreground"><I n="search" s={14} /></span>
           <input className={inp + ' pl-8'} placeholder="Search connections" aria-label="Search connections" value={q} onChange={(e) => setQ(e.target.value)} /></div>
-        <div className="w-44"><select className={inp} aria-label="Filter by status" value={flt} onChange={(e) => setFlt(e.target.value)}>
-          <option value="">All statuses</option>{['Connected', 'Disconnected', 'Authentication Failed', 'Not Tested'].map((s) => <option key={s}>{s}</option>)}</select></div>
+        <div className="w-48"><Select label="Filter by status" value={flt} onChange={setFlt} options={[{ value: '', label: 'All statuses' }, 'Connected', 'Disconnected', 'Authentication Failed', 'Not Tested']} /></div>
       </div>}>
       <div className="-m-5">
         <ErrBox err={list.err} />
-        {!list.data && !list.err ? <div className="space-y-3 p-5"><Skel c="h-6" /><Skel c="h-6" /><Skel c="h-6" /></div>
+        {list.loading ? <Table head={['Name', 'Server', 'Port', 'Username', 'Authentication', 'Status', 'Last Tested', 'Actions']} loading rows={4} />
           : !conns.length ? <Empty icon="server" title="No connections yet">Add your first server above. Nothing is saved until a real connection test succeeds.</Empty>
           : !shown.length ? <Empty icon="search" title="No matching connections">Try a different search or status filter.</Empty>
           : <Table stickyLast head={['Name', 'Server', 'Port', 'Username', 'Authentication', 'Status', 'Last Tested', 'Actions']}>
-            {shown.map((c) => <tr key={c.id} className="transition-colors hover:bg-muted/40">
+            {shown.map((c) => <tr key={c.id} className={cn('transition-colors hover:bg-muted/40', busy[c.id] && 'bg-info/5')}>
               <Td c="font-medium text-foreground">{c.name}</Td><Td c="font-mono text-xs">{c.host}</Td><Td c="font-mono text-xs">{c.port}</Td><Td>{c.username}</Td><Td><span title={AUTH[c.authType]}>{AUTH_SHORT[c.authType]}</span></Td>
-              <Td><span title={c.statusDetail || ''}><Badge s={c.status} /></span></Td>
+              <Td>{busy[c.id] ? <Connecting /> : <span title={c.statusDetail || ''}><Badge s={c.status} /></span>}</Td>
               <Td c="text-muted-foreground"><span title={c.lastTested ? fmtDate(c.lastTested) : ''}>{ago(c.lastTested)}</span></Td>
               <Td><div className="flex items-center gap-0.5">
                 <button className={ib} title="Test connection" aria-label={`Test connection ${c.name}`} onClick={() => testSaved(c)} disabled={busy[c.id]}>{busy[c.id] ? <Spinner /> : <I n="plug" />}</button>
@@ -268,7 +272,7 @@ export default function Connections({ toast, health }) {
       Only do this if you know the server's identity legitimately changed (for example it was reinstalled). The next test will ask you to verify and trust the new fingerprint.</ConfirmDialog>}
 
     {trust && <Modal title={`Trust host key · ${trust.c.name}`} onClose={() => setTrust(null)} size="max-w-lg">
-      <TestResult t={trust.r} />
+      <TestResult t={trust.r} target={`${trust.c.username}@${trust.c.host}:${trust.c.port}`} />
       <div className="mt-4 flex justify-end gap-2"><button className={bs} onClick={() => setTrust(null)}>Cancel</button>
         <button className={bp} onClick={() => { const x = trust; setTrust(null); testSaved(x.c, x.r.hostKey.fingerprint); }}><I n="shield" />Trust and test</button></div>
     </Modal>}

@@ -91,7 +91,9 @@ function sshTest({ host, port, username, authType, secret, passphrase }, known, 
 const STATUS = { ok: 'Connected', auth_failed: 'Authentication Failed' };   // everything else = Disconnected
 const statusOf = (state) => STATUS[state] || 'Disconnected';
 
-module.exports = function registerConnections(app, { db, encrypt, decrypt, h, need, httpErr }) {
+module.exports = function registerConnections(app, { store, encrypt, decrypt, h, need, httpErr }) {
+  const log = require('./logger')('cd', 'connections');
+  const { NOW } = store;
   // ----- one-time tokens: the server only saves a connection whose exact settings just passed a real test -----
   const tokens = new Map();
   const sig = (o) => crypto.createHash('sha256').update(JSON.stringify([o.host.toLowerCase(), o.port, o.username, o.authType,
@@ -114,7 +116,8 @@ module.exports = function registerConnections(app, { db, encrypt, decrypt, h, ne
     status: r.status, statusDetail: r.status_detail || null, lastTested: r.last_tested, createdAt: r.created_at,
     hostKey: hk || null,
   });
-  const hostKeyOf = async (host, port) => { const [[k]] = await db.query('SELECT key_type,fingerprint,trusted_at FROM known_hosts WHERE host=? AND port=?', [host.toLowerCase(), port]); return k ? { type: k.key_type, fingerprint: k.fingerprint, trustedAt: k.trusted_at } : null; };
+  const hk = (k) => (k ? { type: k.key_type, fingerprint: k.fingerprint, trustedAt: k.trusted_at } : null);
+  const hostKeyOf = async (host, port) => hk(await store.hosts.get(host.toLowerCase(), port));
 
   // ----- input checks -----
   function checkTarget(b) {
@@ -154,27 +157,32 @@ module.exports = function registerConnections(app, { db, encrypt, decrypt, h, ne
     }
     return { ...t, ...checkSecret(t.authType, secret, passphrase) };
   }
-  const load = async (id) => { const [[r]] = await db.query('SELECT * FROM connections WHERE id=?', [+id]); if (!r) throw httpErr(404, 'Connection not found'); return r; };
+  const load = async (id) => { const r = await store.conns.get(+id); if (!r) throw httpErr(404, 'Connection not found'); return r; };
+  const stored = (r) => ({ host: r.host, port: r.port, username: r.username, authType: r.auth_type, secret: decrypt(r.secret_enc), passphrase: r.passphrase_enc ? decrypt(r.passphrase_enc) : null });
 
   // Runs the test against the stored trusted key; records a newly confirmed key only after a successful login.
   async function runTest(o, trust) {
     limit();
     const k = await hostKeyOf(o.host, o.port);
+    const t0 = Date.now();
     const r = await sshTest(o, k && k.fingerprint, trust);
     if (r.state === 'ok' && r.newlyTrusted && r.hostKey) {
-      await db.query('INSERT INTO known_hosts (host,port,key_type,fingerprint) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE key_type=VALUES(key_type), fingerprint=VALUES(fingerprint)', [o.host.toLowerCase(), o.port, r.hostKey.type, r.hostKey.fingerprint]);
+      await store.hosts.put(o.host.toLowerCase(), o.port, r.hostKey.type, r.hostKey.fingerprint);
+      log.info('hostkey', `trusted ${o.host}:${o.port} ${r.hostKey.fingerprint}`);
     }
+    if (r.state === 'hostkey_changed') log.warn('hostkey', `changed key for ${o.host}:${o.port}, connection refused`);
+    log[r.state === 'ok' ? 'info' : 'warn']('test', `${o.username}@${o.host}:${o.port} ${r.state} in ${Date.now() - t0}ms`);
     if (r.state === 'hostkey_changed' && k) r.trustedFingerprint = k.fingerprint;
     delete r.newlyTrusted;
     return r;
   }
-  const record = (id, r) => db.query('UPDATE connections SET status=?, status_detail=?, last_tested=NOW() WHERE id=?', [statusOf(r.state), String(r.message).slice(0, 250), id]);
+  const record = (id, r) => store.conns.update(id, { status: statusOf(r.state), status_detail: String(r.message).slice(0, 250), last_tested: NOW });
+  const safeName = (b) => String(b.keyFilename || 'private-key').replace(/[^\w. -]/g, '').slice(0, 255);
 
   // ---------- routes ----------
   app.get('/api/connections', h(async (_, res) => {
-    const [rows] = await db.query('SELECT * FROM connections ORDER BY id DESC');
-    const [hk] = await db.query('SELECT host,port,key_type,fingerprint,trusted_at FROM known_hosts');
-    const m = new Map(hk.map((k) => [`${k.host}:${k.port}`, { type: k.key_type, fingerprint: k.fingerprint, trustedAt: k.trusted_at }]));
+    const rows = await store.conns.list();
+    const m = new Map((await store.hosts.all()).map((k) => [`${k.host}:${k.port}`, hk(k)]));
     res.json(rows.map((r) => pub(r, m.get(`${r.host.toLowerCase()}:${r.port}`))));
   }));
 
@@ -192,29 +200,27 @@ module.exports = function registerConnections(app, { db, encrypt, decrypt, h, ne
   app.post('/api/connections', h(async (req, res) => {
     const b = req.body || {}, name = nameOk(b.name), o = await resolve(b, null);
     need(typeof b.testToken === 'string' && redeem(b.testToken, o), 'Test this connection successfully before saving it. The test result expires after 10 minutes or when settings change.');
-    const [[dup]] = await db.query('SELECT id FROM connections WHERE name=?', [name]);
-    need(!dup, 'A connection with this name already exists.');
-    const [r] = await db.query('INSERT INTO connections (name,host,port,username,auth_type,secret_enc,passphrase_enc,key_filename,status,status_detail,last_tested) VALUES (?,?,?,?,?,?,?,?,?,?,NOW())',
-      [name, o.host, o.port, o.username, o.authType, encrypt(o.secret), o.passphrase ? encrypt(o.passphrase) : null,
-        o.authType === 'key' ? String(b.keyFilename || 'private-key').replace(/[^\w. -]/g, '').slice(0, 255) : null, 'Connected', 'Connection successful.']);
-    res.status(201).json(pub(await load(r.insertId), await hostKeyOf(o.host, o.port)));
+    need(!(await store.conns.byName(name)), 'A connection with this name already exists.');
+    const id = await store.conns.add({
+      name, host: o.host, port: o.port, username: o.username, auth_type: o.authType, secret_enc: encrypt(o.secret),
+      passphrase_enc: o.passphrase ? encrypt(o.passphrase) : null, key_filename: o.authType === 'key' ? safeName(b) : null,
+      status: 'Connected', status_detail: 'Connection successful.', last_tested: NOW,
+    });
+    log.info('create', `saved "${name}" (${o.username}@${o.host}:${o.port})`);
+    res.status(201).json(pub(await load(id), await hostKeyOf(o.host, o.port)));
   }));
 
   app.get('/api/connections/:id', h(async (req, res) => { const r = await load(req.params.id); res.json(pub(r, await hostKeyOf(r.host, r.port))); }));
   app.get('/api/connections/:id/status', h(async (req, res) => {
     let r = await load(req.params.id);
-    if (req.query.refresh === '1') {
-      const o = { host: r.host, port: r.port, username: r.username, authType: r.auth_type, secret: decrypt(r.secret_enc), passphrase: r.passphrase_enc ? decrypt(r.passphrase_enc) : null };
-      const t = await runTest(o, null); await record(r.id, t); r = await load(r.id);
-    }
+    if (req.query.refresh === '1') { const t = await runTest(stored(r), null); await record(r.id, t); r = await load(r.id); }
     res.json({ id: r.id, status: r.status, statusDetail: r.status_detail, lastTested: r.last_tested });
   }));
 
   app.post('/api/connections/:id/test', h(async (req, res) => {
     const r = await load(req.params.id);
-    const o = { host: r.host, port: r.port, username: r.username, authType: r.auth_type, secret: decrypt(r.secret_enc), passphrase: r.passphrase_enc ? decrypt(r.passphrase_enc) : null };
     need(!req.body?.trustFingerprint || /^SHA256:[A-Za-z0-9+/]{43}$/.test(req.body.trustFingerprint), 'Invalid fingerprint.');
-    const t = await runTest(o, req.body?.trustFingerprint || null);
+    const t = await runTest(stored(r), req.body?.trustFingerprint || null);
     await record(r.id, t);
     res.json(t);
   }));
@@ -225,41 +231,31 @@ module.exports = function registerConnections(app, { db, encrypt, decrypt, h, ne
     const changed = o.host.toLowerCase() !== cur.host.toLowerCase() || o.port !== cur.port || o.username !== cur.username || o.authType !== cur.auth_type
       || !!b.secret || (b.passphrase != null && o.authType === 'key');
     if (changed) need(typeof b.testToken === 'string' && redeem(b.testToken, o), 'These settings changed. Test the connection successfully before saving.');
-    const [[dup]] = await db.query('SELECT id FROM connections WHERE name=? AND id<>?', [name, cur.id]);
-    need(!dup, 'A connection with this name already exists.');
-    await db.query('UPDATE connections SET name=?,host=?,port=?,username=?,auth_type=?,secret_enc=?,passphrase_enc=?,key_filename=?' + (changed ? ",status='Connected',status_detail='Connection successful.',last_tested=NOW()" : '') + ' WHERE id=?',
-      [name, o.host, o.port, o.username, o.authType, encrypt(o.secret), o.passphrase ? encrypt(o.passphrase) : null,
-        o.authType === 'key' ? (b.secret ? String(b.keyFilename || 'private-key').replace(/[^\w. -]/g, '').slice(0, 255) : cur.key_filename) : null, cur.id]);
+    need(!(await store.conns.byName(name, cur.id)), 'A connection with this name already exists.');
+    await store.conns.update(cur.id, {
+      name, host: o.host, port: o.port, username: o.username, auth_type: o.authType, secret_enc: encrypt(o.secret),
+      passphrase_enc: o.passphrase ? encrypt(o.passphrase) : null,
+      key_filename: o.authType === 'key' ? (b.secret ? safeName(b) : cur.key_filename) : null,
+      ...(changed ? { status: 'Connected', status_detail: 'Connection successful.', last_tested: NOW } : {}),
+    });
+    log.info('update', `updated "${name}"`);
     const r = await load(cur.id); res.json(pub(r, await hostKeyOf(r.host, r.port)));
   }));
 
-  app.delete('/api/connections/:id', h(async (req, res) => { await load(req.params.id); await db.query('DELETE FROM connections WHERE id=?', [+req.params.id]); res.json({ ok: true }); }));
+  app.delete('/api/connections/:id', h(async (req, res) => { const r = await load(req.params.id); await store.conns.remove(r.id); log.info('delete', `removed "${r.name}"`); res.json({ ok: true }); }));
 
   // Explicit user action: forget the trusted host key (e.g. the server was legitimately reinstalled). Never automatic.
   app.delete('/api/connections/:id/host-key', h(async (req, res) => {
     const r = await load(req.params.id);
-    await db.query('DELETE FROM known_hosts WHERE host=? AND port=?', [r.host.toLowerCase(), r.port]);
-    await db.query("UPDATE connections SET status='Not Tested', status_detail='Host key removed. Test again to verify and trust the new key.' WHERE id=?", [r.id]);
+    await store.hosts.remove(r.host.toLowerCase(), r.port);
+    await store.conns.update(r.id, { status: 'Not Tested', status_detail: 'Host key removed. Test again to verify and trust the new key.' });
+    log.info('hostkey', `forgot key for ${r.host}:${r.port}`);
     res.json({ ok: true });
   }));
 
   // ---------- data for the global dashboard (real counts only) ----------
-  app.get('/api/cd/summary', h(async (_, res) => {
-    const [[c]] = await db.query("SELECT COUNT(*) total, COALESCE(SUM(status='Connected'),0) connected, COALESCE(SUM(status IN ('Disconnected','Authentication Failed')),0) disconnected, COALESCE(SUM(status='Not Tested'),0) notTested FROM connections");
-    const [[d]] = await db.query("SELECT COUNT(*) total, COALESCE(SUM(status='Success'),0) success, COALESCE(SUM(status='Failed'),0) failed FROM deployments");
-    const [servers] = await db.query('SELECT id,name,host,port,status,status_detail,last_tested FROM connections ORDER BY id DESC LIMIT 8');
-    const [recent] = await db.query('SELECT id,image_ref,status,created_at FROM deployments ORDER BY id DESC LIMIT 8');
-    res.json({ connections: c, deployments: d, servers, recent });
-  }));
-  app.get('/api/activity', h(async (_, res) => {
-    const [rows] = await db.query(`
-      (SELECT 'build' kind, CONCAT('Build #', id, ' ', image, ':', tag) title, status, created_at ts FROM builds ORDER BY id DESC LIMIT 10)
-      UNION ALL (SELECT 'push', CONCAT('Push ', image_ref), status, created_at FROM pushes ORDER BY id DESC LIMIT 10)
-      UNION ALL (SELECT 'connection', CONCAT('Tested ', name), status, last_tested FROM connections WHERE last_tested IS NOT NULL ORDER BY last_tested DESC LIMIT 10)
-      UNION ALL (SELECT 'deployment', CONCAT('Deployment ', image_ref), status, created_at FROM deployments ORDER BY id DESC LIMIT 10)
-      ORDER BY ts DESC LIMIT 15`);
-    res.json(rows);
-  }));
+  app.get('/api/cd/summary', h(async (_, res) => res.json(await store.cd.summary())));
+  app.get('/api/activity', h(async (_, res) => res.json(await store.activity())));
 };
 
 module.exports.validHost = validHost;

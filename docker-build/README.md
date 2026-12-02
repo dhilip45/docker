@@ -33,6 +33,42 @@ cp .env.example .env
 docker compose down && docker compose up -d --build     # docker-compose on older installs
 ```
 
+## Storage feature flag (MySQL on / off)
+
+MySQL is optional. Set it in `.env`, then run `bash run.sh`:
+
+```
+ENABLE_MYSQL=true      # everything (builds, credentials, connections, settings) is saved in MySQL
+ENABLE_MYSQL=false     # no database container; data lives in server memory for the session
+```
+
+- `true` (default): `run.sh` starts the `mysql` container (compose profile `mysql`) and the server saves all data there. Data survives restarts.
+- `false`: no MySQL container is started. Everything is kept in the server process and is **lost when the server restarts**. Good for quick trials. Saved registry credentials and SSH keys are still encrypted in memory.
+- The header shows which mode is active (`MySQL` or `Session storage`), and Settings / Configuration explain it.
+- Without `run.sh`, set `COMPOSE_PROFILES=mysql` together with `ENABLE_MYSQL=true` (leave it empty when `false`).
+
+## Server logs
+
+The server prints one line per event and nothing else at startup:
+
+```
+[section] [module] [level] [action] message
+[app] [server] [INFO] [listen] http://0.0.0.0:5000
+[storage] [mysql] [INFO] [ready] MySQL mysql:3306/dockerbuild
+[ci] [builds] [INFO] [done] #4 web:1.2.0 built in 38s
+[cd] [connections] [WARN] [test] ubuntu@10.0.0.5:22 auth_failed in 412ms
+```
+
+Sections: `app`, `storage`, `http`, `ci`, `cd`. API writes (POST/PUT/DELETE) are logged at `INFO`, reads at `DEBUG`. Set `LOG_LEVEL=debug|info|warn|error` (default `info`). Secrets and build output are never written to this log; build output streams to the UI.
+
+## UI notes
+
+- **Dropdowns** are themed components (not the browser's native popup): keyboard navigation, type-ahead, and they follow light/dark. History uses a themed date picker.
+- **Loading** uses shimmer skeletons shaped like the real content, a thin progress bar at the top while the server is busy, and a stale-while-revalidate cache so revisiting a page shows data instantly. Hovering a sidebar item warms its data.
+- **Start-up** shows an animated screen that reaches the server, prepares storage and checks Docker. If the server drops later, a banner reconnects automatically and a toast says when it is back.
+- **Connections** show an animated link between the app and the server while a test runs (resolve, SSH, host key, sign-in, Docker check).
+- **Toasts** have titles, a countdown bar that pauses on hover, and loading toasts that turn into success or error results.
+
 ## Change the ports
 
 Edit `.env` (the only place), then run `bash run.sh` again:

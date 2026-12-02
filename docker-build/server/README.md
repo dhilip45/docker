@@ -7,13 +7,20 @@ Node.js + Express + MySQL. Runs directly on the host and drives the host's `git`
 ```bash
 cd server
 npm install
-mysql -u root -p < schema.sql          # creates the dockerbuild database
 cp .env.example .env                    # fill in DB_*, CREDENTIAL_KEY, API_TOKEN
+# MySQL is optional: ENABLE_MYSQL=true (default) saves data in MySQL, the schema is applied on startup.
+# ENABLE_MYSQL=false keeps everything in memory for the session (no database needed).
 sudo mkdir -p /var/lib/dockerbuild/workspaces && sudo chown $USER /var/lib/dockerbuild/workspaces
 npm start
 ```
 
 Requirements: Node 18+, `git`, Docker installed on the host, and the service user able to run `docker` (docker group). Docker group access is effectively root on the host, so run this on a trusted, private machine.
+
+## Storage and logging
+
+- `src/store/` is the only place that touches data. `mysql.js` and `memory.js` expose the same methods; `index.js` picks one from `ENABLE_MYSQL`.
+- `src/logger.js` writes one-line logs: `[section] [module] [LEVEL] [action] message`. Control verbosity with `LOG_LEVEL`.
+- `GET /api/health` also returns `storage: { mode, mysql, ready }`. While MySQL is starting, data routes answer `503`.
 
 ## API
 

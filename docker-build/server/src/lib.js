@@ -1,18 +1,5 @@
 const { spawn } = require('child_process');
 const crypto = require('crypto');
-const mysql = require('mysql2/promise');
-
-const db = mysql.createPool({
-  host: process.env.DB_HOST || '127.0.0.1',
-  port: +process.env.DB_PORT || 3306,
-  // MySQL 8.4 uses caching_sha2_password; DB traffic stays on the private Docker network
-  allowPublicKeyRetrieval: true,
-  user: process.env.DB_USER,
-  password: process.env.DB_PASSWORD,
-  database: process.env.DB_NAME || 'dockerbuild',
-  waitForConnections: true,
-  connectionLimit: 10,
-});
 
 // ---- Credential encryption (AES-256-GCM) ----
 const key = () => {
@@ -58,4 +45,4 @@ function run(cmd, args, { cwd, env, clean, input, onLine, timeout = 3600e3 } = {
 
 const redact = (line, secrets) => secrets.reduce((s, x) => (x ? s.split(x).join('***') : s), line);
 
-module.exports = { db, encrypt, decrypt, run, redact };
+module.exports = { encrypt, decrypt, run, redact };

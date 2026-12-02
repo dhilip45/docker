@@ -28,5 +28,5 @@ module.exports = async function migrate() {
   }
   await conn.query(sql);
   await conn.end();
-  console.log(`Database "${name}" is ready`);
+  return name;
 };
