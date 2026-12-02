@@ -1,6 +1,10 @@
 import colors from 'tailwindcss/colors';
 
-// Design tokens follow the HREase reference UI: Inter, #3b7cf4 primary, Tailwind's gray scale.
+// Design tokens follow the reference UI: HSL channels live in src/index.css as CSS variables,
+// so light and dark themes swap at runtime. Existing slate-* classes keep resolving to grays.
+const token = (name) => `hsl(var(--${name}) / <alpha-value>)`;
+const fixed = (name, a) => `hsl(var(--${name}) / ${a})`;
+
 export default {
   darkMode: 'class',
   content: ['./index.html', './src/**/*.{js,jsx}'],
@@ -11,13 +15,23 @@ export default {
         mono: ['"IBM Plex Mono"', 'ui-monospace', 'monospace'],
       },
       colors: {
-        slate: colors.gray, // existing slate-* classes now resolve to the reference grays
-        primary: { DEFAULT: '#3b7cf4', dark: '#2f6be0', soft: '#eaf1fe', line: '#cfe0fb', ghost: '#f5f8ff', ghostline: '#cfdcf6' },
+        slate: colors.gray,
+        border: token('border'), input: token('input'), ring: token('ring'),
+        background: token('background'), foreground: token('foreground'),
+        surface: { DEFAULT: token('surface'), raised: token('surface-raised') },
+        sidebar: token('sidebar'),
+        card: { DEFAULT: token('card'), foreground: token('card-foreground') },
+        muted: { DEFAULT: token('muted'), foreground: token('muted-foreground') },
+        accent: { DEFAULT: token('accent'), foreground: token('accent-foreground') },
+        primary: {
+          DEFAULT: token('primary'), foreground: token('primary-foreground'),
+          dark: 'hsl(213 94% 40%)', soft: fixed('primary', 0.1), line: fixed('primary', 0.25),
+          ghost: fixed('primary', 0.06), ghostline: fixed('primary', 0.2),
+        },
+        healthy: token('healthy'), warning: token('warning'), critical: token('critical'), info: token('info'),
       },
-      boxShadow: {
-        card: '0 1px 3px rgba(17,24,39,.05)',
-        window: '0 20px 60px rgba(30,41,90,.12), 0 2px 8px rgba(0,0,0,.06)',
-      },
+      borderRadius: { xl: 'calc(var(--radius) + 4px)', lg: 'var(--radius)', md: 'calc(var(--radius) - 2px)', sm: 'calc(var(--radius) - 4px)' },
+      boxShadow: { card: '0 1px 2px 0 hsl(240 10% 10% / 0.04)', window: '0 20px 60px rgba(30,41,90,.12)' },
     },
   },
 };

@@ -12,7 +12,7 @@ Self-hosted Docker build and image push manager.
 ```
 
 ## Look and feel
-The UI follows the HREase reference design: Inter font, `#3b7cf4` primary blue, bordered cards with icon boxes, grouped sidebar, outlined status badges, light and dark themes. All design tokens live in `client/tailwind.config.js`; shared components are in `client/src/ui.jsx`. The Inter font loads from Google Fonts (a system font is used when offline).
+The UI follows the KubeLens reference design: full-width top bar above a resizable sidebar on a gray canvas, white bordered cards with 12px radius, tinted outline badges, page headers with a description, Inter font, and light and dark themes. Colours are CSS variables (HSL) in `client/src/index.css`, mapped to Tailwind in `client/tailwind.config.js`; shared components live in `client/src/ui.jsx`. No extra dependencies were added.
 
 ## Deploy on a server (3 steps)
 
@@ -101,6 +101,6 @@ The server mounts `/var/run/docker.sock`, which gives it full control of the hos
 
 - **CI (Continuous Integration):** Dashboard, Create Build, Build History, Docker Images, Registry Credentials
 - **CD (Continuous Deployment):** Connections (SSH key or username/password; interface preview, Test/Save are simulated)
-- Configuration and Settings sit below the two modules; Settings is last.
+- Configuration and Settings sit at the bottom of the sidebar; Settings is last. Drag the sidebar edge to resize it (drag far left to collapse to icons).
 
 CI and CD expand and collapse independently, and the group containing the current page opens automatically.

@@ -2,17 +2,68 @@
 @tailwind components;
 @tailwind utilities;
 
-html, body, #root { height: 100%; margin: 0; }
-html { color-scheme: light; }
-html.dark { color-scheme: dark; }
+/* Design tokens (HSL channels). Light: gray canvas, white cards, hairline borders. Dark: deep navy. */
+@layer base {
+  :root {
+    --radius: 0.75rem;
+    --background: 240 9% 98%;
+    --foreground: 240 10% 10%;
+    --sidebar: 240 6% 96%;
+    --surface: 0 0% 100%;
+    --surface-raised: 240 9% 98%;
+    --card: 0 0% 100%;
+    --card-foreground: 240 10% 10%;
+    --muted: 240 6% 95%;
+    --muted-foreground: 240 4% 42%;
+    --accent: 240 6% 93%;
+    --accent-foreground: 240 10% 10%;
+    --border: 240 6% 90%;
+    --input: 240 6% 87%;
+    --ring: 213 94% 52%;
+    --primary: 213 94% 47%;
+    --primary-foreground: 0 0% 100%;
+    --healthy: 152 62% 34%;
+    --warning: 32 95% 40%;
+    --critical: 0 72% 50%;
+    --info: 199 89% 38%;
+  }
+  .dark {
+    --sidebar: 223 42% 7%;
+    --background: 224 47% 6%;
+    --foreground: 210 40% 96%;
+    --surface: 223 42% 8%;
+    --surface-raised: 222 36% 11%;
+    --card: 223 40% 9%;
+    --card-foreground: 210 40% 96%;
+    --muted: 222 30% 14%;
+    --muted-foreground: 217 19% 67%;
+    --accent: 221 50% 17%;
+    --accent-foreground: 213 94% 78%;
+    --border: 222 28% 17%;
+    --input: 222 28% 20%;
+    --ring: 217 91% 60%;
+    --primary: 221 83% 55%;
+    --healthy: 152 64% 46%;
+    --warning: 38 92% 55%;
+    --critical: 0 84% 63%;
+    --info: 199 89% 58%;
+  }
 
-/* soft pastel backdrop behind the app window (from the reference design) */
-body {
-  background:
-    radial-gradient(520px 360px at 80% 2%, rgba(249, 214, 246, .75), transparent 70%),
-    radial-gradient(520px 520px at 0% 95%, rgba(196, 213, 250, .9), transparent 70%),
-    radial-gradient(420px 360px at 100% 100%, rgba(214, 225, 250, .8), transparent 70%),
-    #f8f8fa;
-  background-attachment: fixed;
+  * { @apply border-border; }
+  html { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; color-scheme: light; }
+  html.dark { color-scheme: dark; }
+  html, body, #root { height: 100%; margin: 0; }
+  body { @apply bg-background font-sans text-foreground; font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11'; }
+
+  /* A grid with no explicit columns gets one shrinkable column, so a wide table cannot widen the page. */
+  :where(.grid) { grid-template-columns: minmax(0, 1fr); }
+
+  .font-mono, code, pre { font-variant-numeric: tabular-nums; }
+  ::selection { background: hsl(var(--primary) / 0.35); }
+  :focus-visible { @apply outline-none ring-2 ring-ring ring-offset-2 ring-offset-background; }
+  * { scrollbar-width: thin; scrollbar-color: hsl(var(--muted-foreground) / 0.25) transparent; }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+  }
 }
-html.dark body { background: #0b1220; }

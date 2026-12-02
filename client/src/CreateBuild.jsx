@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { api, stream } from './api.js';
-import { I, inp, bp, bs, Badge, Section, Field, Term, Progress, PushPanel } from './ui.jsx';
+import { I, inp, bp, bs, Badge, Section, Field, Term, Progress, PushPanel, ta } from './ui.jsx';
 
 const URL_RE = /^(git@[\w.-]+:[\w./-]+|https:\/\/[\w.-]+\/[\w./-]+)$/;
 const NO_REPO = { s: 'idle', m: '', branches: [], options: [], envExamples: [] };
@@ -19,10 +19,10 @@ const envCommand = (p) => `cp ${p} ${p.replace(/\.(example|sample)$/, '')}`;
 
 function RepoStatus({ repo, url, auth, onRecheck }) {
   if (!url) return null;
-  if (auth === 'ssh' && url.startsWith('https://')) return <p className="text-xs text-red-600 mt-2">SSH key auth needs a git@ URL. Choose "None (public HTTPS)" for https:// URLs.</p>;
-  if (repo.s === 'checking') return <p className="text-xs text-slate-500 mt-2 flex items-center gap-2"><i className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />Connecting to repository…</p>;
-  if (repo.s === 'ok') return <p className="text-xs text-emerald-600 mt-2 flex items-center gap-2"><i className="w-2 h-2 rounded-full bg-emerald-500" />{repo.m}<button type="button" className="underline text-slate-500" onClick={onRecheck}>Recheck</button></p>;
-  if (repo.s === 'bad') return <p className="text-xs text-red-600 mt-2 break-all flex items-start gap-2"><i className="w-2 h-2 mt-1 rounded-full bg-red-500 shrink-0" /><span>{repo.m} <button type="button" className="underline text-slate-500" onClick={onRecheck}>Retry</button></span></p>;
+  if (auth === 'ssh' && url.startsWith('https://')) return <p className="text-xs text-critical mt-2">SSH key auth needs a git@ URL. Choose "None (public HTTPS)" for https:// URLs.</p>;
+  if (repo.s === 'checking') return <p className="text-xs text-muted-foreground mt-2 flex items-center gap-2"><i className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />Connecting to repository…</p>;
+  if (repo.s === 'ok') return <p className="text-xs text-healthy mt-2 flex items-center gap-2"><i className="w-2 h-2 rounded-full bg-healthy" />{repo.m}<button type="button" className="underline text-muted-foreground" onClick={onRecheck}>Recheck</button></p>;
+  if (repo.s === 'bad') return <p className="text-xs text-critical mt-2 break-all flex items-start gap-2"><i className="w-2 h-2 mt-1 rounded-full bg-critical shrink-0" /><span>{repo.m} <button type="button" className="underline text-muted-foreground" onClick={onRecheck}>Retry</button></span></p>;
   return null;
 }
 const AUTH = { ssh: 'SSH key (git@ URL, key on the server)', token: 'Personal access token (HTTPS)', none: 'None (public HTTPS)' };
@@ -43,7 +43,7 @@ export function PortsForm({ ports, onSave }) {
       <Field label="Frontend port" err={err.fe}><input className={inp} inputMode="numeric" value={d.fe} onChange={(e) => setD({ ...d, fe: e.target.value })} /></Field>
       <Field label="Backend port" err={err.be}><input className={inp} inputMode="numeric" value={d.be} onChange={(e) => setD({ ...d, be: e.target.value })} /></Field>
     </div>
-    <div className="flex items-center gap-3 mt-3"><button className={bs} onClick={save}>Save ports</button><span className="text-xs text-slate-500 font-mono">{ports.fe}:{ports.fe} (frontend) · {ports.be}:{ports.be} (backend)</span></div>
+    <div className="flex items-center gap-3 mt-3"><button className={bs} onClick={save}>Save ports</button><span className="text-xs text-muted-foreground font-mono">{ports.fe}:{ports.fe} (frontend) · {ports.be}:{ports.be} (backend)</span></div>
   </div>;
 }
 
@@ -147,8 +147,8 @@ export default function CreateBuild({ ports, savePorts, toast }) {
 
         <Section icon="folder" title="Source configuration" desc={repo.s === 'ok' ? 'Folders with a Dockerfile were found on this branch. Pick one.' : 'Connect a Git URL above to detect folders, or type the paths yourself.'}>
           {repo.s === 'ok' && (repo.options.length
-            ? <div className="flex flex-wrap gap-2 mb-4">{repo.options.map((o) => <button key={o.dockerfile} onClick={() => pick(o)} className={'h-9 px-4 rounded-md text-sm border ' + (f.dockerfile === o.dockerfile && !edited ? 'bg-primary text-white border-transparent' : 'border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800')}>{o.label}</button>)}</div>
-            : <p className="text-xs text-amber-600 mb-4">No Dockerfile was found on this branch. The generated Dockerfile (see preview) will be used.</p>)}
+            ? <div className="flex flex-wrap gap-2 mb-4">{repo.options.map((o) => <button key={o.dockerfile} onClick={() => pick(o)} className={'h-9 px-4 rounded-md text-sm border ' + (f.dockerfile === o.dockerfile && !edited ? 'bg-primary text-white border-transparent' : 'border-input dark:border-input hover:bg-accent dark:hover:bg-accent')}>{o.label}</button>)}</div>
+            : <p className="text-xs text-warning mb-4">No Dockerfile was found on this branch. The generated Dockerfile (see preview) will be used.</p>)}
           <div className="grid sm:grid-cols-2 gap-4">
             <Field label="Dockerfile path" err={err.dockerfile} hint={edited ? 'Edited manually' : repo.s === 'ok' ? 'Detected from the repository' : 'Path inside the repository'}><input className={inp} value={f.dockerfile} placeholder="path/to/Dockerfile" onChange={(e) => { set('dockerfile', e.target.value); setEdited(true); }} /></Field>
             <Field label="Build context" hint="Folder sent to Docker, relative to the repository root"><input className={inp} value={f.context} onChange={(e) => set('context', e.target.value)} /></Field>
@@ -157,17 +157,17 @@ export default function CreateBuild({ ports, savePorts, toast }) {
 
         <Section icon="term" title="Pre-command" desc="Optional. Runs in the repository root after the clone and before docker build.">
           <Field label="Commands (one per line)" err={err.pre} hint="Output appears in the build log. If a command fails, the build stops. Do not put secrets here.">
-            <textarea rows="3" className={inp + ' h-auto py-2 font-mono text-xs'} placeholder="cp .env.example .env" value={f.pre} onChange={(e) => set('pre', e.target.value)} />
+            <textarea rows="3" className={ta + ' font-mono text-xs'} placeholder="cp .env.example .env" value={f.pre} onChange={(e) => set('pre', e.target.value)} />
           </Field>
-          {repo.envExamples.length > 0 && <div className="flex flex-wrap items-center gap-2 mt-3"><span className="text-xs text-slate-500">Found in repo, click to add:</span>{repo.envExamples.map((p) => <button key={p} type="button" onClick={() => addPre(envCommand(p))} className="h-7 px-2.5 rounded border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-mono">{envCommand(p)}</button>)}</div>}
+          {repo.envExamples.length > 0 && <div className="flex flex-wrap items-center gap-2 mt-3"><span className="text-xs text-muted-foreground">Found in repo, click to add:</span>{repo.envExamples.map((p) => <button key={p} type="button" onClick={() => addPre(envCommand(p))} className="h-7 px-2.5 rounded border border-input dark:border-input hover:bg-accent dark:hover:bg-accent text-xs font-mono">{envCommand(p)}</button>)}</div>}
         </Section>
 
         <Section icon="box" title="Docker image" desc="Name, tag and build-time settings">
           <div className="grid sm:grid-cols-2 gap-4">
             <Field label="Image name" err={err.image}><input className={inp} value={f.image} onChange={(e) => { imgAuto.current = false; set('image', e.target.value); }} /></Field>
             <Field label="Image tag" err={err.tag}><input className={inp} value={f.tag} onChange={(e) => set('tag', e.target.value)} /></Field>
-            <Field label="Build arguments (KEY=value per line)" err={err.args} hint="Visible in image history. Do not put secrets here."><textarea rows="3" className={inp + ' h-auto py-2 font-mono text-xs'} value={f.args} onChange={(e) => set('args', e.target.value)} /></Field>
-            <Field label="Environment keys (one per line)" err={err.env} hint="Only key names are used. Values are never stored or shown."><textarea rows="3" className={inp + ' h-auto py-2 font-mono text-xs'} placeholder={'DB_HOST\nJWT_SECRET'} value={f.env} onChange={(e) => set('env', e.target.value)} /></Field>
+            <Field label="Build arguments (KEY=value per line)" err={err.args} hint="Visible in image history. Do not put secrets here."><textarea rows="3" className={ta + ' font-mono text-xs'} value={f.args} onChange={(e) => set('args', e.target.value)} /></Field>
+            <Field label="Environment keys (one per line)" err={err.env} hint="Only key names are used. Values are never stored or shown."><textarea rows="3" className={ta + ' font-mono text-xs'} placeholder={'DB_HOST\nJWT_SECRET'} value={f.env} onChange={(e) => set('env', e.target.value)} /></Field>
           </div>
         </Section>
 
@@ -179,19 +179,19 @@ export default function CreateBuild({ ports, savePorts, toast }) {
       <div className="xl:col-span-2 space-y-4 xl:sticky xl:top-0">
         <Section icon="file" title="Generated files" desc="Preview only. Secret values are never included.">
           <div className="grid grid-cols-5 gap-3">
-            <div className="col-span-2 space-y-0.5">{tree.map(([n, t]) => <button key={n} onClick={() => setSel(n)} className={'w-full flex items-center gap-2 px-2 py-1.5 rounded text-sm text-left ' + (sel === n ? 'bg-slate-100 dark:bg-slate-800 font-medium' : 'hover:bg-slate-50 dark:hover:bg-slate-800/60')}><I n={t} s={14} /><span className="truncate">{n}</span></button>)}</div>
+            <div className="col-span-2 space-y-0.5">{tree.map(([n, t]) => <button key={n} onClick={() => setSel(n)} className={'w-full flex items-center gap-2 px-2 py-1.5 rounded text-sm text-left ' + (sel === n ? 'bg-muted dark:bg-muted font-medium' : 'hover:bg-muted/60 dark:hover:bg-accent/60')}><I n={t} s={14} /><span className="truncate">{n}</span></button>)}</div>
             <pre className="col-span-3 bg-[#0a1526] text-slate-300 rounded-md p-3 text-xs font-mono overflow-auto h-48 whitespace-pre">{preview}</pre>
           </div>
-          {sel === 'Dockerfile' && <p className="text-xs text-slate-500 mt-2">Used only if the repository has no Dockerfile at the chosen path.</p>}
+          {sel === 'Dockerfile' && <p className="text-xs text-muted-foreground mt-2">Used only if the repository has no Dockerfile at the chosen path.</p>}
         </Section>
 
         <Section icon="play" title="Build image" desc="Required. Building never pushes." right={<Badge s={bs_.status} />}>
           <button className={bp + ' mb-3'} disabled={bs_.status === 'Running'} onClick={build}><I n="play" s={14} />Build image</button>
           <Progress v={bs_.status === 'Running' && bs_.p <= 3 ? null : bs_.p} s={bs_.status} />
-          <div className="text-xs text-slate-500 my-2">{bs_.status === 'Idle' ? 'Ready' : `${bs_.p}%`}</div>
+          <div className="text-xs text-muted-foreground my-2">{bs_.status === 'Idle' ? 'Ready' : `${bs_.p}%`}</div>
           <Term lines={bs_.logs} />
-          {bs_.status === 'Success' && <p className="text-sm text-emerald-600 mt-3">Image {built?.image}:{built?.tag} built. It has not been pushed.</p>}
-          {bs_.status === 'Failed' && <p className="text-sm text-red-600 mt-3">Build failed. Check the log above and try again.</p>}
+          {bs_.status === 'Success' && <p className="text-sm text-healthy mt-3">Image {built?.image}:{built?.tag} built. It has not been pushed.</p>}
+          {bs_.status === 'Failed' && <p className="text-sm text-critical mt-3">Build failed. Check the log above and try again.</p>}
         </Section>
 
         <Section icon="up" title="Push image" desc="Optional. Runs only when you click Push.">

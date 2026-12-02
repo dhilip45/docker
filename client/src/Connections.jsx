@@ -73,8 +73,8 @@ export default function Connections({ toast, conns, setConns }) {
             <div className="flex items-center gap-3 flex-wrap">
               <input ref={fileRef} type="file" accept=".pem,.key,.ppk,*" className="hidden" id="keyfile" onChange={pickFile} />
               <button type="button" className={bs} onClick={() => fileRef.current.click()}><I n="up" s={16} />Choose key file</button>
-              {f.file ? <span className="inline-flex items-center gap-2 text-sm text-slate-700 dark:text-slate-300"><I n="lock" s={15} />{f.file.name} <span className="text-xs text-slate-500">({(f.file.size / 1024).toFixed(1)} KB{f.file.encrypted ? ', encrypted' : ''})</span>
-                <button type="button" className={ib} title="Remove file" onClick={() => { set('file', null); fileRef.current.value = ''; }}><I n="x" s={14} /></button></span> : <span className="text-sm text-slate-500">No file selected</span>}
+              {f.file ? <span className="inline-flex items-center gap-2 text-sm text-foreground/80"><I n="lock" s={15} />{f.file.name} <span className="text-xs text-muted-foreground">({(f.file.size / 1024).toFixed(1)} KB{f.file.encrypted ? ', encrypted' : ''})</span>
+                <button type="button" className={ib} title="Remove file" onClick={() => { set('file', null); fileRef.current.value = ''; }}><I n="x" s={14} /></button></span> : <span className="text-sm text-muted-foreground">No file selected</span>}
             </div></Field></div>
           <div className="sm:col-span-2"><Field label="Passphrase (optional)" err={err.pass} hint="Only needed if the private key is protected."><input type="password" autoComplete="new-password" className={inp} value={f.pass} onChange={(e) => set('pass', e.target.value)} /></Field></div>
         </>}
@@ -85,8 +85,8 @@ export default function Connections({ toast, conns, setConns }) {
       <div className="flex items-center gap-3 mt-6 flex-wrap">
         <button className={bs} onClick={runTest} disabled={test?.s === 'testing'}><I n="plug" s={16} />Test Connection</button>
         <button className={bp} onClick={save}>Save Connection</button>
-        {test?.s === 'testing' && <span className="text-xs text-slate-500">Testing…</span>}
-        {test?.s === 'ok' && <span className="text-xs text-emerald-600">Fields look valid (simulated test, no host contacted)</span>}
+        {test?.s === 'testing' && <span className="text-xs text-muted-foreground">Testing…</span>}
+        {test?.s === 'ok' && <span className="text-xs text-healthy">Fields look valid (simulated test, no host contacted)</span>}
       </div>
     </Section>
 
