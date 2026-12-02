@@ -129,7 +129,7 @@ export default function CreateBuild({ ports, savePorts, toast }) {
   return <div className="space-y-4">
     <div className="grid xl:grid-cols-5 gap-4 items-start">
       <div className="xl:col-span-3 space-y-4">
-        <Section title="Git repository" desc="Where the source code lives. Branches and folders are detected from the repository.">
+        <Section icon="branch" title="Git repository" desc="Where the source code lives. Branches and folders are detected from the repository.">
           <div className="grid sm:grid-cols-2 gap-4">
             <div className="sm:col-span-2">
               <Field label="Git repository URL" err={err.url}><input className={inp} placeholder="https://github.com/your-org/your-repo.git" value={f.url} onChange={(e) => { imgAuto.current = true; set('url', e.target.value.trim()); }} /></Field>
@@ -145,9 +145,9 @@ export default function CreateBuild({ ports, savePorts, toast }) {
           </div>
         </Section>
 
-        <Section title="Source configuration" desc={repo.s === 'ok' ? 'Folders with a Dockerfile were found on this branch. Pick one.' : 'Connect a Git URL above to detect folders, or type the paths yourself.'}>
+        <Section icon="folder" title="Source configuration" desc={repo.s === 'ok' ? 'Folders with a Dockerfile were found on this branch. Pick one.' : 'Connect a Git URL above to detect folders, or type the paths yourself.'}>
           {repo.s === 'ok' && (repo.options.length
-            ? <div className="flex flex-wrap gap-2 mb-4">{repo.options.map((o) => <button key={o.dockerfile} onClick={() => pick(o)} className={'h-9 px-4 rounded-md text-sm border ' + (f.dockerfile === o.dockerfile && !edited ? 'bg-[#1b3a6b] dark:bg-blue-700 text-white border-transparent' : 'border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800')}>{o.label}</button>)}</div>
+            ? <div className="flex flex-wrap gap-2 mb-4">{repo.options.map((o) => <button key={o.dockerfile} onClick={() => pick(o)} className={'h-9 px-4 rounded-md text-sm border ' + (f.dockerfile === o.dockerfile && !edited ? 'bg-primary text-white border-transparent' : 'border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800')}>{o.label}</button>)}</div>
             : <p className="text-xs text-amber-600 mb-4">No Dockerfile was found on this branch. The generated Dockerfile (see preview) will be used.</p>)}
           <div className="grid sm:grid-cols-2 gap-4">
             <Field label="Dockerfile path" err={err.dockerfile} hint={edited ? 'Edited manually' : repo.s === 'ok' ? 'Detected from the repository' : 'Path inside the repository'}><input className={inp} value={f.dockerfile} placeholder="path/to/Dockerfile" onChange={(e) => { set('dockerfile', e.target.value); setEdited(true); }} /></Field>
@@ -155,14 +155,14 @@ export default function CreateBuild({ ports, savePorts, toast }) {
           </div>
         </Section>
 
-        <Section title="Pre-command" desc="Optional. Runs in the repository root after the clone and before docker build.">
+        <Section icon="term" title="Pre-command" desc="Optional. Runs in the repository root after the clone and before docker build.">
           <Field label="Commands (one per line)" err={err.pre} hint="Output appears in the build log. If a command fails, the build stops. Do not put secrets here.">
             <textarea rows="3" className={inp + ' h-auto py-2 font-mono text-xs'} placeholder="cp .env.example .env" value={f.pre} onChange={(e) => set('pre', e.target.value)} />
           </Field>
           {repo.envExamples.length > 0 && <div className="flex flex-wrap items-center gap-2 mt-3"><span className="text-xs text-slate-500">Found in repo, click to add:</span>{repo.envExamples.map((p) => <button key={p} type="button" onClick={() => addPre(envCommand(p))} className="h-7 px-2.5 rounded border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-mono">{envCommand(p)}</button>)}</div>}
         </Section>
 
-        <Section title="Docker image" desc="Name, tag and build-time settings">
+        <Section icon="box" title="Docker image" desc="Name, tag and build-time settings">
           <div className="grid sm:grid-cols-2 gap-4">
             <Field label="Image name" err={err.image}><input className={inp} value={f.image} onChange={(e) => { imgAuto.current = false; set('image', e.target.value); }} /></Field>
             <Field label="Image tag" err={err.tag}><input className={inp} value={f.tag} onChange={(e) => set('tag', e.target.value)} /></Field>
@@ -171,13 +171,13 @@ export default function CreateBuild({ ports, savePorts, toast }) {
           </div>
         </Section>
 
-        <Section title="Application ports" desc="One place to set both ports. Used in the compose file.">
+        <Section icon="sl" title="Application ports" desc="One place to set both ports. Used in the compose file.">
           <PortsForm ports={ports} onSave={async (d) => { await savePorts(d); setPv((v) => v + 1); }} />
         </Section>
       </div>
 
       <div className="xl:col-span-2 space-y-4 xl:sticky xl:top-0">
-        <Section title="Generated files" desc="Preview only. Secret values are never included.">
+        <Section icon="file" title="Generated files" desc="Preview only. Secret values are never included.">
           <div className="grid grid-cols-5 gap-3">
             <div className="col-span-2 space-y-0.5">{tree.map(([n, t]) => <button key={n} onClick={() => setSel(n)} className={'w-full flex items-center gap-2 px-2 py-1.5 rounded text-sm text-left ' + (sel === n ? 'bg-slate-100 dark:bg-slate-800 font-medium' : 'hover:bg-slate-50 dark:hover:bg-slate-800/60')}><I n={t} s={14} /><span className="truncate">{n}</span></button>)}</div>
             <pre className="col-span-3 bg-[#0a1526] text-slate-300 rounded-md p-3 text-xs font-mono overflow-auto h-48 whitespace-pre">{preview}</pre>
@@ -185,7 +185,7 @@ export default function CreateBuild({ ports, savePorts, toast }) {
           {sel === 'Dockerfile' && <p className="text-xs text-slate-500 mt-2">Used only if the repository has no Dockerfile at the chosen path.</p>}
         </Section>
 
-        <Section title="Build image" desc="Required. Building never pushes." right={<Badge s={bs_.status} />}>
+        <Section icon="play" title="Build image" desc="Required. Building never pushes." right={<Badge s={bs_.status} />}>
           <button className={bp + ' mb-3'} disabled={bs_.status === 'Running'} onClick={build}><I n="play" s={14} />Build image</button>
           <Progress v={bs_.status === 'Running' && bs_.p <= 3 ? null : bs_.p} s={bs_.status} />
           <div className="text-xs text-slate-500 my-2">{bs_.status === 'Idle' ? 'Ready' : `${bs_.p}%`}</div>
@@ -194,7 +194,7 @@ export default function CreateBuild({ ports, savePorts, toast }) {
           {bs_.status === 'Failed' && <p className="text-sm text-red-600 mt-3">Build failed. Check the log above and try again.</p>}
         </Section>
 
-        <Section title="Push image" desc="Optional. Runs only when you click Push.">
+        <Section icon="up" title="Push image" desc="Optional. Runs only when you click Push.">
           <PushPanel image={built?.image || f.image} tag={built?.tag || f.tag} enabled={!!built} toast={toast} />
         </Section>
       </div>

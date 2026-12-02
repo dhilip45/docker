@@ -11,6 +11,9 @@ Self-hosted Docker build and image push manager.
 └── run.sh                one-command start
 ```
 
+## Look and feel
+The UI follows the HREase reference design: Inter font, `#3b7cf4` primary blue, bordered cards with icon boxes, grouped sidebar, outlined status badges, light and dark themes. All design tokens live in `client/tailwind.config.js`; shared components are in `client/src/ui.jsx`. The Inter font loads from Google Fonts (a system font is used when offline).
+
 ## Deploy on a server (3 steps)
 
 Requirements: Docker + Docker Compose, git.

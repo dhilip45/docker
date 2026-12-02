@@ -26,23 +26,30 @@ export default function App() {
   const ok = health?.docker === 'connected';
   const title = NAV.find((n) => n[0] === page)[1];
 
-  return <div className="h-full flex overflow-hidden">
+  const item = (k, l, ic) => <button key={k} title={l} onClick={() => go(k)} className={'w-full flex items-center gap-2.5 h-[42px] px-3 mb-1 rounded-[5px] border text-[15px] ' + (page === k ? 'bg-primary-soft text-primary border-primary-line dark:bg-primary/15 dark:text-blue-300 dark:border-primary/30' : 'border-transparent text-slate-900 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800')}><span className={page === k ? '' : 'text-slate-700 dark:text-slate-400'}><I n={ic} s={19} /></span>{!col && <span className="truncate">{l}</span>}</button>;
+
+  return <div className="h-full lg:p-3">
+   <div className="h-full flex overflow-hidden bg-white dark:bg-slate-900 lg:rounded-[10px] lg:shadow-window">
     {mob && <div className="fixed inset-0 bg-slate-900/50 z-30 lg:hidden" onClick={() => setMob(false)} />}
-    <aside className={'z-40 fixed lg:static inset-y-0 left-0 flex flex-col bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 transition-all ' + (mob ? 'translate-x-0' : '-translate-x-full lg:translate-x-0') + (col ? ' lg:w-16 w-60' : ' w-60')}>
-      <div className="h-14 flex items-center gap-2.5 px-4 border-b border-slate-200 dark:border-slate-800 shrink-0"><div className="w-8 h-8 rounded-md bg-[#1b3a6b] dark:bg-blue-700 text-white flex items-center justify-center"><I n="box" s={18} /></div>{!col && <span className="font-semibold">DockerBuild</span>}</div>
-      <nav className="flex-1 overflow-y-auto p-2 space-y-1">{NAV.map(([k, l, ic]) => <button key={k} title={l} onClick={() => go(k)} className={'w-full flex items-center gap-3 px-3 h-10 rounded-md text-sm ' + (page === k ? 'bg-[#e8eef8] text-[#1b3a6b] dark:bg-blue-950 dark:text-blue-300 font-medium' : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800')}><I n={ic} s={18} />{!col && <span className="truncate">{l}</span>}</button>)}</nav>
-      <div className="p-2 border-t border-slate-200 dark:border-slate-800 hidden lg:block"><button onClick={() => setCol(!col)} className="w-full flex items-center gap-3 px-3 h-9 rounded-md text-sm text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"><I n="menu" s={18} />{!col && 'Collapse'}</button></div>
+    <aside className={'z-40 fixed lg:static inset-y-0 left-0 flex flex-col bg-white dark:bg-slate-900 border-r border-slate-100 dark:border-slate-800 transition-all ' + (mob ? 'translate-x-0' : '-translate-x-full lg:translate-x-0') + (col ? ' lg:w-[76px] w-60' : ' w-60')}>
+      <div className="h-[72px] flex items-center gap-2 pl-5 shrink-0"><div className="w-9 h-9 rounded-full bg-primary text-white grid place-items-center shrink-0"><I n="box" s={20} /></div>{!col && <b className="text-[22px] font-bold tracking-tight">DockerBuild</b>}</div>
+      <nav className="flex-1 overflow-y-auto px-3 pt-2">
+        {NAV.slice(0, 4).map((n) => item(...n))}
+        <div className="h-px bg-slate-200 dark:bg-slate-800 my-3.5 mx-3" />
+        {NAV.slice(4).map((n) => item(...n))}
+      </nav>
+      <button onClick={() => setCol(!col)} className="hidden lg:flex mx-3 mb-4 h-10 rounded-[5px] bg-slate-100 dark:bg-slate-800 items-center gap-2.5 px-3.5 text-[15px] text-slate-500"><I n="menu" s={18} />{!col && 'Collapse'}</button>
     </aside>
     <div className="flex-1 flex flex-col min-w-0">
-      <header className="h-14 shrink-0 flex items-center justify-between px-4 sm:px-6 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800">
-        <div className="flex items-center gap-3"><button className={ib + ' lg:hidden'} onClick={() => setMob(true)}><I n="menu" s={20} /></button><h1 className="text-lg font-semibold">{title}</h1></div>
+      <header className="h-[72px] shrink-0 flex items-center justify-between px-4 sm:px-6 border-b border-slate-100 dark:border-slate-800">
+        <div className="flex items-center gap-3"><button className={ib + ' lg:hidden'} onClick={() => setMob(true)}><I n="menu" s={20} /></button><h1 className="text-[24px] font-normal tracking-tight">{title}</h1></div>
         <div className="flex items-center gap-3">
-          <span className="hidden sm:flex items-center gap-2 text-xs text-slate-500"><i className={'w-2 h-2 rounded-full ' + (health ? (ok ? 'bg-emerald-500' : 'bg-red-500') : 'bg-slate-400')} />{health ? (ok ? `Docker ${health.version}` : `Docker: ${health.docker}`) : 'Checking Docker…'}</span>
+          <span className="hidden sm:flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400 h-7 px-2.5 rounded-full border border-slate-200 dark:border-slate-700"><i className={'w-2 h-2 rounded-full ' + (health ? (ok ? 'bg-emerald-500' : 'bg-red-500') : 'bg-slate-400')} />{health ? (ok ? `Docker ${health.version}` : `Docker: ${health.docker}`) : 'Checking Docker…'}</span>
           <button className={ib} title="Toggle theme" onClick={() => setDark(!dark)}><I n={dark ? 'sun' : 'moon'} s={18} /></button>
-          <div className="w-8 h-8 rounded-full bg-[#e8eef8] text-[#1b3a6b] dark:bg-blue-950 dark:text-blue-300 flex items-center justify-center text-xs font-semibold">DB</div>
+          <div className="flex items-center gap-2"><div className="w-8 h-8 rounded-full bg-primary-soft text-primary dark:bg-primary/20 dark:text-blue-300 grid place-items-center text-xs font-semibold">DB</div><div className="hidden sm:block leading-tight"><b className="block font-medium text-[14px]">Admin</b><small className="text-[10.5px] tracking-wide text-slate-400">SELF-HOSTED</small></div></div>
         </div>
       </header>
-      <main className="flex-1 overflow-y-auto p-4 sm:p-6"><div className="max-w-[1400px] mx-auto">
+      <main className="flex-1 overflow-y-auto p-4 sm:p-6 dark:bg-slate-950/40"><div className="max-w-[1400px] mx-auto">
         {page === 'dash' && <Dashboard go={go} />}
         {page === 'create' && <CreateBuild ports={ports} savePorts={savePorts} toast={toast} />}
         {page === 'hist' && <History />}
@@ -52,6 +59,7 @@ export default function App() {
         {page === 'settings' && <Settings dark={dark} setDark={setDark} toast={toast} />}
       </div></main>
     </div>
+   </div>
     {msg && <div className="fixed bottom-6 right-6 z-50 bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-sm px-4 py-2.5 rounded-md shadow-lg max-w-sm">{msg}</div>}
   </div>;
 }

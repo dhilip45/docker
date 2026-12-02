@@ -1,7 +1,18 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
 html, body, #root { height: 100%; margin: 0; }
 html { color-scheme: light; }
 html.dark { color-scheme: dark; }
-body { @apply bg-[#f4f6fa] dark:bg-[#0b1220]; }
+
+/* soft pastel backdrop behind the app window (from the reference design) */
+body {
+  background:
+    radial-gradient(520px 360px at 80% 2%, rgba(249, 214, 246, .75), transparent 70%),
+    radial-gradient(520px 520px at 0% 95%, rgba(196, 213, 250, .9), transparent 70%),
+    radial-gradient(420px 360px at 100% 100%, rgba(214, 225, 250, .8), transparent 70%),
+    #f8f8fa;
+  background-attachment: fixed;
+}
+html.dark body { background: #0b1220; }
