@@ -1,8 +1,9 @@
 // One-line structured logger.
 //   [section] [module] [LEVEL] [action] message
-// Sections: app | storage | http | ci | cd.   LOG_LEVEL=debug|info|warn|error (default info).
+// Sections: app | storage | http | ci | cd.   LOG_LEVEL=debug|info|warn|error (set in .env, no default).
 const LV = { debug: 10, info: 20, warn: 30, error: 40 };
-const min = () => LV[String(process.env.LOG_LEVEL || 'info').toLowerCase()] || LV.info;
+const env = require('./env');
+const min = () => LV[env.logLevel];
 const one = (v) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, 400);
 
 function write(section, mod, level, action, msg) {

@@ -1,6 +1,10 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 
-const BASE = import.meta.env.VITE_API_URL || '';
+// The API base URL (including /api) comes from the VITE_API_URL environment variable. There is no fallback:
+// when it is missing the app shows a configuration error instead of guessing (see main.jsx).
+const RAW = import.meta.env.VITE_API_URL;
+export const API_BASE = typeof RAW === 'string' ? RAW.trim().replace(/\/+$/, '') : '';
+export const envProblem = API_BASE ? null : 'VITE_API_URL is not set. Add it to .env (see .env.example), then rebuild the client (./run.sh).';
 export const getToken = () => localStorage.getItem('dbm_token') || '';
 export const setToken = (t) => (t ? localStorage.setItem('dbm_token', t) : localStorage.removeItem('dbm_token'));
 
@@ -15,9 +19,10 @@ export async function api(path, { method = 'GET', body, quiet } = {}) {
   const t = getToken();
   if (!quiet) bump(1);
   try {
+    if (!API_BASE) throw new Error(envProblem);
     let res;
     try {
-      res = await fetch(`${BASE}/api${path}`, {
+      res = await fetch(`${API_BASE}${path}`, {
         method,
         headers: { 'Content-Type': 'application/json', ...(t ? { Authorization: `Bearer ${t}` } : {}) },
         body: body === undefined ? undefined : JSON.stringify(body),
@@ -34,7 +39,7 @@ export async function api(path, { method = 'GET', body, quiet } = {}) {
 // Live logs via Server-Sent Events. Returns the EventSource so callers can close it.
 export function stream(path, onLine, onEnd) {
   const t = getToken();
-  const es = new EventSource(`${BASE}/api${path}${t ? `?token=${encodeURIComponent(t)}` : ''}`);
+  const es = new EventSource(`${API_BASE}${path}${t ? `?token=${encodeURIComponent(t)}` : ''}`);
   let ended = false;
   es.onmessage = (e) => onLine(JSON.parse(e.data).line);
   es.addEventListener('end', (e) => { ended = true; es.close(); onEnd(JSON.parse(e.data).status); });

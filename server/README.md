@@ -7,8 +7,8 @@ Node.js + Express + MySQL. Runs directly on the host and drives the host's `git`
 ```bash
 cd server
 npm install
-cp .env.example .env                    # fill in DB_*, CREDENTIAL_KEY, API_TOKEN
-# MySQL is optional: ENABLE_MYSQL=true (default) saves data in MySQL, the schema is applied on startup.
+cp .env.example .env                    # set DB_URL or DB_HOST/DB_PORT/DB_USER/DB_PASSWORD/DB_NAME, CREDENTIAL_KEY, ...
+# MySQL is optional: ENABLE_MYSQL=true saves data in MySQL, the schema is applied on startup.
 # ENABLE_MYSQL=false keeps everything in memory for the session (no database needed).
 sudo mkdir -p /var/lib/dockerbuild/workspaces && sudo chown $USER /var/lib/dockerbuild/workspaces
 npm start
@@ -62,9 +62,13 @@ A build never pushes. Pushing only happens through `POST /api/push`.
 - SSH Git access uses the service user's own keys/agent on the host.
 - Dockerfile and context paths are checked to stay inside the cloned repo (including symlinks).
 - All inputs (URL, branch, image, tag, keys) are validated; commands run without a shell.
-- Binds to 127.0.0.1 by default. Set `API_TOKEN` and put it behind HTTPS before exposing it.
+- Binds to the interface in `HOST` (no default). Set `API_TOKEN` and put it behind HTTPS before exposing it.
 - Build args are visible in image history. Do not pass secrets as build args.
 
 ## Notes
 
 - The React UI in `../client` is wired to this API.
+
+## Configuration
+
+All settings come from environment variables and are validated at start-up by `src/env.js` (no defaults; a missing or invalid value stops the server and lists every problem). MySQL is configured with `DB_URL` or `DB_HOST`/`DB_PORT`/`DB_USER`/`DB_PASSWORD`/`DB_NAME` (`src/dbconfig.js`). See the root README for the full table.

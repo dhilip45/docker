@@ -1,4 +1,4 @@
-require('dotenv').config();
+const env = require('./env');   // must be first: validates every environment variable, exits with a clear list if any is missing
 const express = require('express');
 const cors = require('cors');
 const fs = require('fs/promises');
@@ -17,7 +17,7 @@ const state = { ready: !store.enabled, error: null };
 
 const app = express();
 app.use(express.json({ limit: '100kb' }));
-app.use(cors({ origin: process.env.CORS_ORIGIN || '*' }));
+app.use(cors({ origin: env.corsOrigin === '*' ? '*' : env.corsOrigin.split(',').map((s) => s.trim()).filter(Boolean) }));
 
 // One line per API write (and per request at LOG_LEVEL=debug). Health polling and reads stay quiet by default.
 app.use('/api', (req, res, next) => {
@@ -47,7 +47,7 @@ const FOLDERS = ['Client', 'Server', 'Root', 'Custom'];
 
 // Optional bearer token (also accepted as ?token= so EventSource can use it)
 app.use('/api', (req, res, next) => {
-  const t = process.env.API_TOKEN;
+  const t = env.apiToken;
   if (!t) return next();
   const got = Buffer.from(req.get('authorization') || 'Bearer ' + (req.query.token || ''));
   const want = Buffer.from('Bearer ' + t);
@@ -56,9 +56,9 @@ app.use('/api', (req, res, next) => {
 
 // ---------- settings ----------
 const DEF = () => ({
-  frontendPort: process.env.CLIENT_PORT || '3000', backendPort: process.env.PORT || '5000', defaultBranch: 'main', defaultTag: 'latest',
-  dockerPath: process.env.DOCKER_PATH || 'docker',
-  workspace: process.env.WORKSPACE_DIR || '/var/lib/dockerbuild/workspaces',
+  frontendPort: String(env.clientPort), backendPort: String(env.port), defaultBranch: env.defaultBranch, defaultTag: env.defaultTag,
+  dockerPath: env.dockerPath,
+  workspace: env.workspaceDir,
 });
 const cfg = async () => {
   try {
@@ -81,7 +81,7 @@ app.put('/api/config', h(async (req, res) => {
 
 app.get('/api/health', h(async (_, res) => {
   const c = await cfg();
-  const base = { authRequired: !!process.env.API_TOKEN, storage: { mode: store.mode, mysql: store.enabled, ready: state.ready, error: state.error } };
+  const base = { authRequired: !!env.apiToken, storage: { mode: store.mode, mysql: store.enabled, ready: state.ready, error: state.error } };
   try { const r = await run(c.dockerPath, ['version', '--format', '{{.Server.Version}}'], { timeout: 8000 }); res.json({ ...base, docker: r.code === 0 ? 'connected' : 'error', version: r.out.trim() }); }
   catch { res.json({ ...base, docker: 'not found' }); }
 }));
@@ -113,7 +113,7 @@ const stream = (key, table) => h(async (req, res) => {
 });
 
 // simple build queue
-let active = 0; const queue = []; const MAX = +process.env.MAX_CONCURRENT_BUILDS || 1;
+let active = 0; const queue = []; const MAX = env.maxConcurrentBuilds;
 const pump = () => { while (active < MAX && queue.length) { active++; queue.shift()(); } };
 const schedule = (fn) => { queue.push(() => fn().catch(() => {}).finally(() => { active--; pump(); })); pump(); };
 
@@ -139,7 +139,7 @@ function parseBuild(b) {
   const pre = Array.isArray(b.preCommands) ? b.preCommands.map((c) => String(c).trim()).filter(Boolean) : [];
   need(pre.length <= 20, 'At most 20 pre-commands');
   need(pre.every((c) => c.length <= 500 && !/[\0\r\n]/.test(c)), 'Each pre-command must be one line of at most 500 characters');
-  need(!pre.length || process.env.ALLOW_PRE_COMMANDS !== 'false', 'Pre-commands are disabled on this server');
+  need(!pre.length || env.allowPreCommands, 'Pre-commands are disabled on this server');
   return { ...b, buildArgs: args, preCommands: pre, context: b.context || '.', repo: b.url.replace(/^.*[:/]([^/:]+\/[^/]+?)(\.git)?$/, '$1') };
 }
 const inside = async (root, rel) => {
@@ -233,7 +233,7 @@ async function runBuild(id, b, token) {
     status = 'Success'; log(`Successfully built ${b.image}:${b.tag}. The image has NOT been pushed.`);
   } catch (e) { log(`ERROR: ${e.message}`); L.build.error('fail', `#${id} ${e.message}`); }
   finally {
-    if (process.env.KEEP_WORKSPACE !== 'true') await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+    if (!env.keepWorkspace) await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
     const secs = Math.round((Date.now() - t0) / 1000);
     await store.builds.update(id, { status, duration_s: secs, log: j.lines.join('\n') }).catch((e) => L.store.error('save', `build #${id} result not saved: ${e.message}`));
     if (status === 'Success') L.build.info('done', `#${id} ${b.image}:${b.tag} built in ${secs}s`);
@@ -386,12 +386,12 @@ async function prepareStorage() {
 }
 
 // Listen first so the port always answers (/api/health works before the DB is ready); prepare storage in the background.
-const port = +process.env.PORT || 5000, host = process.env.HOST || '127.0.0.1';
+const port = env.port, host = env.host;
 app.listen(port, host, () => L.app.info('listen', `http://${host}:${port}`));
 
 prepareStorage().then(async () => {
   // Builds interrupted by a restart cannot resume; mark them failed.
   await store.builds.failInterrupted();
   state.ready = true; state.error = null;
-  L.store.info('ready', store.enabled ? `MySQL ${process.env.DB_HOST || '127.0.0.1'}:${+process.env.DB_PORT || 3306}/${process.env.DB_NAME || 'dockerbuild'}` : 'MySQL disabled, keeping data in session memory (lost on restart)');
+  L.store.info('ready', store.enabled ? `MySQL ${require('./dbconfig').describe()}` : 'MySQL disabled, keeping data in session memory (lost on restart)');
 }).catch((e) => { L.store.error('start', `failed: ${e.message}`); process.exit(1); });

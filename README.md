@@ -4,10 +4,10 @@ Self-hosted Docker build and image push manager.
 
 ```
 .
-├── client/               React + Tailwind UI served by nginx   (default port 3000)
-├── server/               Node.js + Express API                 (default port 5000)
+├── client/               React + Tailwind UI served by nginx   (port from CLIENT_PORT)
+├── server/               Node.js + Express API                 (port from SERVER_PORT)
 ├── docker-compose.yaml   client + server + MySQL
-├── .env.example          ports and secrets
+├── .env.example          every setting, documented (copy to .env)
 └── run.sh                one-command start
 ```
 
@@ -33,6 +33,30 @@ cp .env.example .env
 docker compose down && docker compose up -d --build     # docker-compose on older installs
 ```
 
+## Environment variables
+
+Every setting is read from the environment. **There are no built-in defaults**: if a required value is missing, `run.sh`, `docker compose` and the server stop and name it. Copy `.env.example` to `.env` (`run.sh` does this and generates the secrets) and edit it. Two optional files exist for running without Docker: `server/.env.example` and `client/.env.example`.
+
+**MySQL connection:** set either `DB_URL` **or** the five `DB_*` values. `DB_URL` wins if both are present.
+
+| Variable | Used by | Notes |
+|---|---|---|
+| `DB_URL` | server | `mysql://user:password@host:3306/database` (URL-encode special characters; quote the value in `.env`) |
+| `DB_HOST` `DB_PORT` `DB_USER` `DB_PASSWORD` `DB_NAME` | server, bundled MySQL | used when `DB_URL` is empty; they also create the bundled container's account |
+| `DB_SSL`, `DB_CONNECTION_LIMIT` | server | optional: TLS to MySQL, pool size |
+| `ENABLE_MYSQL`, `COMPOSE_PROFILES` | server, compose | storage flag (see below) |
+| `MYSQL_ROOT_PASSWORD` | bundled MySQL | only for the container |
+| `CREDENTIAL_KEY` | server | 64 hex characters (`openssl rand -hex 32`) |
+| `API_TOKEN` | server | optional: empty means no login |
+| `CLIENT_PORT`, `SERVER_PORT`, `SERVER_HOST`, `CORS_ORIGIN` | all | ports and network |
+| `DOCKER_PATH`, `WORKSPACE_DIR`, `MAX_CONCURRENT_BUILDS`, `KEEP_WORKSPACE`, `ALLOW_PRE_COMMANDS`, `DEFAULT_BRANCH`, `DEFAULT_TAG`, `LOG_LEVEL` | server | build and logging settings |
+| `VITE_API_URL` | client | API base URL including `/api`, e.g. `/api` (same origin via nginx). Embedded at build time, so changing it needs a rebuild (`run.sh` does that). |
+| `API_PROXY_TARGET`, `CLIENT_PORT` | client dev server | only for `npm run dev` |
+
+With `ENABLE_MYSQL=false` the database values are not used, but `.env` still lists them because `docker compose` checks every variable it interpolates.
+
+If the client is built without `VITE_API_URL`, the page shows a "Configuration error" message instead of starting.
+
 ## Storage feature flag (MySQL on / off)
 
 MySQL is optional. Set it in `.env`, then run `bash run.sh`:
@@ -42,7 +66,7 @@ ENABLE_MYSQL=true      # everything (builds, credentials, connections, settings)
 ENABLE_MYSQL=false     # no database container; data lives in server memory for the session
 ```
 
-- `true` (default): `run.sh` starts the `mysql` container (compose profile `mysql`) and the server saves all data there. Data survives restarts.
+- `true`: `run.sh` starts the `mysql` container (compose profile `mysql`) and the server saves all data there. Data survives restarts.
 - `false`: no MySQL container is started. Everything is kept in the server process and is **lost when the server restarts**. Good for quick trials. Saved registry credentials and SSH keys are still encrypted in memory.
 - The header shows which mode is active (`MySQL` or `Session storage`), and Settings / Configuration explain it.
 - Without `run.sh`, set `COMPOSE_PROFILES=mysql` together with `ENABLE_MYSQL=true` (leave it empty when `false`).

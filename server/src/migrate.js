@@ -1,18 +1,13 @@
 const fs = require('fs');
 const path = require('path');
 const mysql = require('mysql2/promise');
+const env = require('./env');
+const dbconfig = require('./dbconfig');
 
 // Applies schema.sql on startup (idempotent: every statement uses IF NOT EXISTS).
 module.exports = async function migrate() {
-  const base = {
-    host: process.env.DB_HOST || '127.0.0.1',
-    port: +process.env.DB_PORT || 3306,
-    user: process.env.DB_USER,
-    password: process.env.DB_PASSWORD,
-    multipleStatements: true,
-    allowPublicKeyRetrieval: true,
-  };
-  const name = process.env.DB_NAME || 'dockerbuild';
+  const base = dbconfig.options({ database: false, multipleStatements: true });
+  const name = env.db.database;
   const sql = fs.readFileSync(path.join(__dirname, '..', 'schema.sql'), 'utf8')
     .replace(/^\s*CREATE DATABASE[^;]*;/im, '').replace(/^\s*USE [^;]*;/im, '');
 

@@ -1,20 +1,11 @@
 // MySQL storage: used when ENABLE_MYSQL=true. Schema is applied on startup (schema.sql).
 const mysql = require('mysql2/promise');
 const migrate = require('../migrate');
+const dbconfig = require('../dbconfig');
 const { NOW } = require('./common');
 
 module.exports = function mysqlStore() {
-  const db = mysql.createPool({
-    host: process.env.DB_HOST || '127.0.0.1',
-    port: +process.env.DB_PORT || 3306,
-    // MySQL 8.4 uses caching_sha2_password; DB traffic stays on the private Docker network
-    allowPublicKeyRetrieval: true,
-    user: process.env.DB_USER,
-    password: process.env.DB_PASSWORD,
-    database: process.env.DB_NAME || 'dockerbuild',
-    waitForConnections: true,
-    connectionLimit: 10,
-  });
+  const db = mysql.createPool({ ...dbconfig.options(), waitForConnections: true });
   const one = async (sql, p) => { const [[r]] = await db.query(sql, p); return r || null; };
   const all = async (sql, p) => (await db.query(sql, p))[0];
   // table and column names below are internal constants, never user input

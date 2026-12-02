@@ -2,11 +2,8 @@ const { spawn } = require('child_process');
 const crypto = require('crypto');
 
 // ---- Credential encryption (AES-256-GCM) ----
-const key = () => {
-  const k = process.env.CREDENTIAL_KEY || '';
-  if (!/^[0-9a-f]{64}$/i.test(k)) throw new Error('CREDENTIAL_KEY must be 64 hex characters');
-  return Buffer.from(k, 'hex');
-};
+const env = require('./env');
+const key = () => Buffer.from(env.credentialKey, 'hex');
 const encrypt = (text) => {
   const iv = crypto.randomBytes(12);
   const c = crypto.createCipheriv('aes-256-gcm', key(), iv);
