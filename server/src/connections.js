@@ -107,6 +107,7 @@ module.exports = function registerConnections(app, { store, encrypt, decrypt, h,
 
   // simple limiter so the endpoint cannot be used to port-scan quickly: 20 tests per minute
   const hits = [];
+  
   const limit = () => { const n = Date.now(); while (hits.length && hits[0] < n - 60e3) hits.shift(); need(hits.length < 20, 'Too many connection tests. Wait a minute and try again.'); hits.push(n); };
 
   // ----- shape returned to the frontend: never includes secrets -----

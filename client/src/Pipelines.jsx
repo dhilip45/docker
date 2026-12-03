@@ -26,6 +26,67 @@ const fmtMs = (ms) => {
   return `${(ms / 1000).toFixed(1)}s`;
 };
 
+
+// Four compact visual groups. The backend stages remain unchanged.
+const PIPELINE_GROUPS = [
+  { id: 'git', name: 'Git Checkout', icon: 'git', keywords: ['git clone', 'branch checkout', 'repository validation', 'git checkout'] },
+  { id: 'prebuild', name: 'Pre-Command', icon: 'terminal', keywords: ['pre-command', 'pre command', 'prebuild', 'pre-build', 'dockerfile validation', 'build configuration validation'] },
+  { id: 'build', name: 'Docker Build', icon: 'docker', keywords: ['docker image build', 'image build verification', 'image verification', 'trivy', 'security scan'] },
+  { id: 'registration', name: 'Image Registration', icon: 'image', keywords: ['image registration', 'test execution', 'final pipeline result', 'register image'] },
+];
+
+const normalizedStageStatus = (status) => {
+  const value = String(status || 'Pending').trim().toLowerCase().replace(/[\s-]+/g, '_');
+  if (['success', 'completed', 'complete', 'passed'].includes(value)) return 'Success';
+  if (['running', 'in_progress', 'processing'].includes(value)) return 'Running';
+  if (['failed', 'failure', 'error'].includes(value)) return 'Failed';
+  if (value === 'skipped') return 'Skipped';
+  if (['cancelled', 'canceled'].includes(value)) return 'Cancelled';
+  return 'Pending';
+};
+
+const getPipelineGroupId = (stage) => {
+  const name = String(stage.stage_name || '').trim().toLowerCase();
+  const matched = PIPELINE_GROUPS.find((group) => group.keywords.some((keyword) => name.includes(keyword)));
+  if (matched) return matched.id;
+
+  // Keep unexpected backend stage names visible using their existing stage order.
+  // Expected default sequence: Git operations, validation, image build, registration/tests/result.
+  const order = Number(stage.stage_order);
+  if (Number.isFinite(order)) {
+    if (order <= 3) return 'git';
+    if (order === 4) return 'prebuild';
+    if (order === 5) return 'build';
+    return 'registration';
+  }
+  return 'registration';
+};
+
+const getPipelineGroupStatus = (operations) => {
+  if (!operations.length) return 'Pending';
+  const statuses = operations.map((stage) => normalizedStageStatus(stage.status));
+  if (statuses.includes('Failed')) return 'Failed';
+  if (statuses.includes('Cancelled')) return 'Cancelled';
+  if (statuses.includes('Running')) return 'Running';
+  if (statuses.every((status) => status === 'Success' || status === 'Skipped')) {
+    return statuses.every((status) => status === 'Skipped') ? 'Skipped' : 'Success';
+  }
+  return 'Pending';
+};
+
+const PIPELINE_STATUS_STYLE = {
+  Success: { chip: 'border-healthy/30 bg-healthy/10 text-healthy', icon: 'bg-healthy text-white', line: 'bg-healthy' },
+  Running: { chip: 'border-primary/30 bg-primary/10 text-primary', icon: 'bg-primary text-primary-foreground', line: 'bg-primary' },
+  Failed: { chip: 'border-critical/30 bg-critical/10 text-critical', icon: 'bg-critical text-white', line: 'bg-critical' },
+  Cancelled: { chip: 'border-warning/30 bg-warning/10 text-warning', icon: 'bg-warning text-white', line: 'bg-warning' },
+  Skipped: { chip: 'border-muted-foreground/20 bg-muted text-muted-foreground', icon: 'bg-muted-foreground/60 text-white', line: 'bg-muted-foreground/40' },
+  Pending: { chip: 'border-border bg-muted/50 text-muted-foreground', icon: 'bg-muted-foreground/30 text-white', line: 'bg-border' },
+};
+
+const PIPELINE_STATUS_ICON = {
+  Success: 'ok', Running: 'refresh', Failed: 'fail', Cancelled: 'fail', Skipped: 'skip', Pending: 'clock',
+};
+
 function PipelineForm({ initial, ports, toast, onSaved, onCancel }) {
   const isEdit = Boolean(initial?.id);
   const [name, setName] = useState(initial?.name || '');
@@ -227,6 +288,7 @@ function PipelineExecutionScreen({ executionId, onBack, onHistory, toast }) {
   const [logs, setLogs] = useState([]);
   const [cancelling, setCancelling] = useState(false);
   const [tick, setTick] = useState(0);
+  const [selectedStageId, setSelectedStageId] = useState('git');
   const esRef = useRef(null);
 
   const loadDetail = useCallback(async () => {
@@ -280,6 +342,12 @@ function PipelineExecutionScreen({ executionId, onBack, onHistory, toast }) {
 
   const exec = detail?.execution;
   const stages = detail?.stages || [];
+  const groupedStages = useMemo(() => PIPELINE_GROUPS.map((group) => {
+    const operations = stages.filter((stage) => getPipelineGroupId(stage) === group.id);
+    return { ...group, operations, status: getPipelineGroupStatus(operations) };
+  }), [stages]);
+  const selectedStage = groupedStages.find((group) => group.id === selectedStageId) || groupedStages[0];
+  const completedStages = groupedStages.filter((group) => ['Success', 'Skipped'].includes(group.status)).length;
   const testResult = detail?.testResult;
   const isRunning = exec?.status === 'Running';
 
@@ -309,7 +377,6 @@ function PipelineExecutionScreen({ executionId, onBack, onHistory, toast }) {
     }
   };
 
-  const pct = exec?.status === 'Success' ? 100 : (exec?.progress ?? 0);
 
   return (
     <div className="space-y-4">
@@ -365,32 +432,66 @@ function PipelineExecutionScreen({ executionId, onBack, onHistory, toast }) {
               </div>
             </div>
 
-            {/* Animated Progress Bar */}
-            <div className="rounded-lg border bg-surface/60 p-3.5">
-              <div className="mb-2 flex items-center justify-between text-xs">
+            {/* Four-stage horizontal pipeline tracker */}
+            <div className="rounded-xl border bg-surface/60 p-3.5">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-sm font-semibold">Pipeline stages</div>
+                  <div className="text-xs text-muted-foreground">Live status across four execution stages</div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-mono text-muted-foreground">{completedStages}/4 completed</span>
+                  <Badge s={exec.status} />
+                </div>
+              </div>
+
+              <div className="overflow-x-auto pb-2">
+                <div className="flex min-w-[680px] items-start">
+                  {groupedStages.map((group, index) => {
+                    const status = group.status;
+                    const style = PIPELINE_STATUS_STYLE[status] || PIPELINE_STATUS_STYLE.Pending;
+                    const active = selectedStage?.id === group.id;
+                    return (
+                      <React.Fragment key={group.id}>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedStageId(group.id)}
+                          aria-pressed={active}
+                          className="flex min-w-[132px] flex-col items-center gap-2 rounded-lg text-center outline-none transition-transform hover:-translate-y-0.5 focus-visible:ring-2 focus-visible:ring-primary"
+                        >
+                          <span className={`grid size-10 place-items-center rounded-full shadow-sm transition-all duration-300 ${style.icon} ${active ? 'ring-4 ring-primary/15 scale-110' : ''}`}>
+                            {status === 'Running' ? <Spinner s={18} /> : status === 'Pending' ? STAGE_ICON.Pending : <I n={PIPELINE_STATUS_ICON[status] || 'skip'} s={18} />}
+                          </span>
+                          <span className={`w-full rounded-lg border px-2.5 py-2 transition-colors ${style.chip} ${active ? 'ring-1 ring-primary/30 shadow-sm' : ''}`}>
+                            <span className="block text-[11px] font-semibold">{index + 1}. {group.name}</span>
+                            <span className="mt-0.5 block text-[10px] opacity-80">{status}</span>
+                          </span>
+                        </button>
+                        {index < groupedStages.length - 1 && (
+                          <div className="mx-2 mt-[19px] h-1 min-w-5 flex-1 overflow-hidden rounded-full bg-muted">
+                            <div
+                              className={`h-full rounded-full transition-all duration-700 ${style.line} ${status === 'Running' ? 'animate-pulse' : ''}`}
+                              style={{ width: ['Success', 'Skipped'].includes(status) ? '100%' : status === 'Running' ? '55%' : status === 'Failed' ? '100%' : '0%' }}
+                            />
+                          </div>
+                        )}
+                      </React.Fragment>
+                    );
+                  })}
+                </div>
+              </div>
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span className="flex items-center gap-2 font-medium">
-                  {isRunning && <Spinner s={14} />}
+                  {isRunning && <Spinner s={13} />}
                   {isRunning
-                    ? `Running stage: ${stages.find((s) => s.status === 'Running')?.stage_name || 'Initializing…'}`
+                    ? `Running stage: ${stages.find((stage) => normalizedStageStatus(stage.status) === 'Running')?.stage_name || 'Initializing…'}`
                     : exec.status === 'Success'
                       ? 'All pipeline stages completed successfully'
                       : exec.status === 'Cancelled'
                         ? 'Pipeline execution was cancelled'
                         : exec.error_message || 'Pipeline execution failed'}
                 </span>
-                <span className="font-mono font-semibold">{pct}%</span>
-              </div>
-              <div className="relative h-2.5 overflow-hidden rounded-full bg-muted">
-                <div
-                  className={
-                    'h-full rounded-full transition-all duration-500 ease-out ' +
-                    (exec.status === 'Failed' ? 'bg-critical' : exec.status === 'Success' ? 'bg-healthy' : exec.status === 'Cancelled' ? 'bg-warning' : 'bg-primary')
-                  }
-                  style={{ width: `${Math.max(isRunning ? Math.max(pct, 6) : pct, 0)}%` }}
-                />
-                {isRunning && (
-                  <div className="pointer-events-none absolute inset-y-0 left-0 w-1/3 animate-indeterminate bg-gradient-to-r from-transparent via-white/30 to-transparent" />
-                )}
+                {exec.progress != null && <span className="font-mono text-muted-foreground">{exec.progress}%</span>}
               </div>
             </div>
           </div>
@@ -398,34 +499,54 @@ function PipelineExecutionScreen({ executionId, onBack, onHistory, toast }) {
       </Section>
 
       <div className="grid xl:grid-cols-5 gap-4 items-start">
-        {/* Stage-by-stage checklist */}
+        {/* Selected stage operation details */}
         <div className="xl:col-span-2 space-y-4">
-          <Section icon="activity" title="Pipeline stages" desc="Real-time status as each stage executes.">
-            <ol className="divide-y">
-              {stages.map((st) => (
-                <li key={st.stage_key} className="flex items-start gap-3 py-3 first:pt-0 last:pb-0">
-                  <span className="mt-0.5 grid size-6 shrink-0 place-items-center">
-                    {STAGE_ICON[st.status] || STAGE_ICON.Pending}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className={'text-sm font-medium ' + (st.status === 'Pending' || st.status === 'Skipped' ? 'text-muted-foreground' : '')}>
-                        {st.stage_order}. {st.stage_name}
-                      </span>
-                      <div className="flex items-center gap-2 shrink-0">
-                        {st.duration_ms != null && <span className="font-mono text-[11px] text-muted-foreground">{fmtMs(st.duration_ms)}</span>}
-                        <Badge s={st.status} />
+          <Section
+            icon="activity"
+            title={selectedStage ? selectedStage.name : 'Stage details'}
+            desc="Select a stage above to inspect its individual operations."
+            right={selectedStage && <Badge s={selectedStage.status} />}
+          >
+            {!selectedStage || !selectedStage.operations.length ? (
+              <div className="rounded-lg border bg-surface/60 p-3 text-xs text-muted-foreground">
+                No operations have been reported for this stage yet.
+              </div>
+            ) : (
+              <ol className="space-y-2">
+                {selectedStage.operations.map((st, index) => {
+                  const status = normalizedStageStatus(st.status);
+                  return (
+                    <li key={st.stage_key || `${selectedStage.id}-${index}`} className="rounded-lg border bg-surface/60 p-3">
+                      <div className="flex items-start gap-2.5">
+                        <span className="mt-0.5 grid size-5 shrink-0 place-items-center">
+                          {status === 'Running' ? <Spinner s={15} /> : STAGE_ICON[status] || STAGE_ICON.Pending}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-xs font-medium">{st.stage_order}. {st.stage_name}</span>
+                            <div className="flex shrink-0 items-center gap-2">
+                              {st.duration_ms != null && <span className="font-mono text-[10px] text-muted-foreground">{fmtMs(st.duration_ms)}</span>}
+                              <Badge s={status} />
+                            </div>
+                          </div>
+                          {st.message && (
+                            <p className={`mt-1 break-words text-xs ${status === 'Failed' ? 'text-critical' : 'text-muted-foreground'}`}>
+                              {st.message}
+                            </p>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                    {st.message && (
-                      <p className={'mt-1 text-xs break-words ' + (st.status === 'Failed' ? 'text-critical' : 'text-muted-foreground')}>
-                        {st.message}
-                      </p>
-                    )}
-                  </div>
-                </li>
-              ))}
-            </ol>
+                    </li>
+                  );
+                })}
+              </ol>
+            )}
+            {selectedStage?.status === 'Failed' && (
+              <div className="mt-3 rounded-lg border border-critical/30 bg-critical/5 p-3 text-xs text-critical">
+                <strong>{selectedStage.name} failed.</strong>{' '}
+                {selectedStage.operations.find((stage) => normalizedStageStatus(stage.status) === 'Failed')?.message || exec.error_message || 'Check execution logs for the failure reason.'}
+              </div>
+            )}
           </Section>
 
           {/* Optional Test Execution Results */}
