@@ -344,13 +344,13 @@ function PipelineForm({ initial, ports, toast, onSaved, onCancel }) {
         <button type="button" className={bs} onClick={onCancel}>
           <I n="back" s={15} /> Back to Pipelines
         </button>
-        <div className="flex items-center gap-2">
+        {/* <div className="flex items-center gap-2">
           <button type="button" className={bs} onClick={onCancel} disabled={saving}>Cancel</button>
           <button type="submit" className={bp} disabled={saving}>
             {saving ? <Spinner s={15} /> : <I n="check" s={15} />}
             {isEdit ? 'Update Pipeline' : 'Save Pipeline'}
           </button>
-        </div>
+        </div> */}
       </div>
 
       <div className="grid xl:grid-cols-5 gap-4 items-start">
@@ -450,11 +450,11 @@ function PipelineForm({ initial, ports, toast, onSaved, onCancel }) {
               </dd>
             </dl>
             <div className="mt-5 flex gap-2">
-              <button type="submit" className={bp + ' flex-1'} disabled={saving}>
+              {/* <button type="submit" className={bp + ' flex-1'} disabled={saving}>
                 {saving ? <Spinner s={15} /> : <I n="check" s={15} />}
                 {isEdit ? 'Update Pipeline' : 'Save Pipeline'}
               </button>
-              <button type="button" className={bs} onClick={onCancel} disabled={saving}>Cancel</button>
+              <button type="button" className={bs} onClick={onCancel} disabled={saving}>Cancel</button> */}
             </div>
           </Section>
         </div>
@@ -1001,7 +1001,7 @@ export default function Pipelines({ ports, toast }) {
                           onClick={() => runPipeline(p)}
                         >
                           {isRunning ? <Spinner s={13} /> : <I n="play" s={13} />}
-                          {isRunning ? 'Running…' : 'Create Pipeline'}
+                          {isRunning ? 'Running…' : 'Run Pipeline'}
                         </button>
                         <button type="button" className={ib} title="View" onClick={() => setViewingPipe(p)}><I n="eye" /></button>
                         <button type="button" className={ib} title="Edit" disabled={isRunning} onClick={() => { setEditing(p); setView('form'); }}><I n="edit" /></button>
@@ -1052,7 +1052,7 @@ export default function Pipelines({ ports, toast }) {
                 disabled={viewingPipe.status === 'Running'}
                 onClick={() => { const p = viewingPipe; setViewingPipe(null); runPipeline(p); }}
               >
-                <I n="play" s={14} /> Create Pipeline
+                <I n="play" s={14} /> Run Pipeline
               </button>
             </div>
           </div>
