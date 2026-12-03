@@ -56,7 +56,7 @@ const PIPELINE_GROUPS = [
 ];
 
 const normalizedStageStatus = (status) => {
-  const value = String(status || 'Pending').trim().toLowerCase().replace(/[\\s-]+/g, '_');
+  const value = String(status || 'Pending').trim().toLowerCase().replace(/[\s-]+/g, '_');
   if (['success', 'completed', 'complete', 'passed'].includes(value)) return 'Success';
   if (['running', 'in_progress', 'processing'].includes(value)) return 'Running';
   if (['failed', 'failure', 'error'].includes(value)) return 'Failed';
@@ -108,6 +108,165 @@ const PIPELINE_STATUS_STYLE = {
 const PIPELINE_STATUS_ICON = {
   Success: 'ok', Running: 'refresh', Failed: 'fail', Cancelled: 'fail', Pending: 'clock',
 };
+
+// ---- PipelineStageTrack:start ----
+// Horizontal "Jenkins / GitHub Actions" style stage track. Purely visual: it only renders the grouped stage
+// statuses it is given (Success / Running / Failed / Cancelled / Skipped / Pending). It never invents progress.
+//
+// Branching: when a group's operations carry the same non-empty `parallel_group` (or `branch_group`) value,
+// those operations are drawn as branches below the main line (first branch sits on the line, the others below it).
+// A parent may also pass `group.branches = [{ id, name, status }]`. The current backend sends neither, so today
+// the track shows the four stages on one line; branches appear automatically when the backend reports them.
+const TRACK_MAIN_Y = 40;     // px from the top of the track to the centre of the main line
+const TRACK_LANE = 56;       // px between the main line and each branch lane
+const TRACK_NODE = {
+  Success: 'bg-healthy text-white',
+  Failed: 'bg-critical text-white',
+  Cancelled: 'bg-warning text-white',
+  Skipped: 'bg-muted-foreground/45 text-white',
+  Pending: 'bg-muted-foreground/35 text-white',
+};
+const TRACK_EDGE = {
+  Success: 'border-healthy', Running: 'border-primary', Failed: 'border-critical',
+  Cancelled: 'border-warning', Skipped: 'border-muted-foreground/40', Pending: 'border-muted-foreground/35',
+};
+const trackCx = (...a) => a.filter(Boolean).join(' ');
+
+function trackBranches(group) {
+  if (Array.isArray(group.branches) && group.branches.length > 1) return group.branches;
+  const ops = group.operations || [];
+  const tag = (o) => o.parallel_group || o.branch_group || null;
+  const first = ops.map(tag).find(Boolean);
+  const lanes = first ? ops.filter((o) => tag(o) === first) : [];
+  return lanes.length > 1
+    ? lanes.map((o, i) => ({ id: o.stage_key || `${group.id}-${i}`, name: String(o.stage_name || `Branch ${i + 1}`), status: normalizedStageStatus(o.status) }))
+    : [];
+}
+
+function TrackNode({ status, selected, label }) {
+  const svg = 'size-3.5';
+  return (
+    // the card-coloured backing keeps the line from showing through translucent (pending / skipped) nodes
+    <span role="img" aria-label={label} className={trackCx('grid size-6 place-items-center rounded-full bg-card transition-shadow duration-300', selected && 'ring-[3px] ring-foreground/20 ring-offset-2 ring-offset-card')}>
+      <span className={trackCx('grid size-full place-items-center rounded-full transition-colors duration-500', status === 'Running' ? 'text-primary' : TRACK_NODE[status] || TRACK_NODE.Pending)}>
+        {status === 'Running' ? (
+          <svg viewBox="0 0 24 24" className="size-6" fill="none" aria-hidden="true">
+            <circle cx="12" cy="12" r="9.5" stroke="currentColor" strokeOpacity="0.2" strokeWidth="3" />
+            <g className="animate-spin" style={{ transformOrigin: '12px 12px' }}>
+              <circle cx="12" cy="12" r="9.5" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeDasharray="16 60" />
+            </g>
+          </svg>
+        ) : status === 'Success' ? (
+          <svg viewBox="0 0 24 24" className={svg} fill="none" stroke="currentColor" strokeWidth="3.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
+        ) : status === 'Failed' ? (
+          <svg viewBox="0 0 24 24" className={svg} fill="none" stroke="currentColor" strokeWidth="3.4" strokeLinecap="round" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17" /></svg>
+        ) : status === 'Cancelled' || status === 'Skipped' ? (
+          <svg viewBox="0 0 24 24" className={svg} fill="none" stroke="currentColor" strokeWidth="3.4" strokeLinecap="round" aria-hidden="true"><path d="M7 12h10" /></svg>
+        ) : null}
+      </span>
+    </span>
+  );
+}
+
+function PipelineStageTrack({ groups, selectedId, onSelect }) {
+  const n = groups.length;
+  const W = n + 1;                                              // grid weights: 0.5 (start) + n stages + 0.5 (end)
+  const pos = (k) => (k <= 0 ? 0 : k > n ? 1 : (k - 0.25) / (n + 0.5));   // position of node k along the line, 0..1
+  const pct = (v) => `${(v * 100).toFixed(3)}%`;
+
+  // Progress comes from the real statuses: leading completed stages fill the line, then the first unfinished one decides the next segment.
+  let done = 0;
+  while (done < n && ['Success', 'Skipped'].includes(groups[done].status)) done += 1;
+  const next = groups[done];
+  const tail = next && ['Running', 'Failed', 'Cancelled'].includes(next.status) ? next.status : null;
+  const fillTo = done >= n ? 1 : pos(done);
+  const segFrom = pos(done), segTo = pos(done + 1);
+
+  const lanesOf = groups.map(trackBranches);
+  const maxLanes = Math.max(1, ...lanesOf.map((l) => l.length));
+  const height = maxLanes > 1 ? TRACK_MAIN_Y + (maxLanes - 1) * TRACK_LANE + 12 + 6 + 20 + 4 : TRACK_MAIN_Y + 12 + 6;
+  const endDot = 'absolute left-1/2 size-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-card after:block after:size-full after:rounded-full after:bg-muted-foreground/45';
+  const edgeLabel = 'absolute inset-x-0 top-0 h-5 text-center text-[12.5px] leading-5 text-muted-foreground';
+
+  return (
+    <div className="overflow-x-auto pb-1">
+      <div className="relative min-w-[600px] px-1" role="list" aria-label="Pipeline stages" style={{ height }}>
+        {/* the continuous line: grey track, green progress, and the segment towards the running / failed stage */}
+        <div className="pointer-events-none absolute h-[3px] -translate-y-1/2 rounded-full bg-muted-foreground/30" style={{ top: TRACK_MAIN_Y, left: pct(0.25 / W), right: pct(1 - (n + 0.75) / W) }}>
+          <div className="absolute inset-y-0 left-0 rounded-full bg-healthy transition-[width] duration-700 ease-out" style={{ width: pct(fillTo) }} />
+          {tail && (
+            <div
+              className={trackCx('absolute inset-y-0 overflow-hidden rounded-full transition-[left,width] duration-700 ease-out',
+                tail === 'Running' ? 'bg-primary/30' : tail === 'Failed' ? 'bg-critical' : 'bg-warning')}
+              style={{ left: pct(segFrom), width: pct(Math.max(0, segTo - segFrom)) }}
+            >
+              {tail === 'Running' && <div className="absolute inset-y-0 left-0 w-1/2 animate-indeterminate rounded-full bg-gradient-to-r from-transparent via-primary to-transparent" />}
+            </div>
+          )}
+        </div>
+
+        <div className="relative grid" style={{ gridTemplateColumns: `0.5fr repeat(${n}, 1fr) 0.5fr` }}>
+          <div role="presentation" className="relative" style={{ height }}>
+            <span className={edgeLabel}>Start</span><span className={endDot} style={{ top: TRACK_MAIN_Y }} />
+          </div>
+
+          {groups.map((group, i) => {
+            const lanes = lanesOf[i];
+            const status = group.status;
+            const selected = selectedId === group.id;
+            const main = lanes.length ? lanes[0].status : status;
+            return (
+              <div key={group.id} role="listitem" className="relative" style={{ height }}>
+                <button
+                  type="button"
+                  onClick={() => onSelect(group.id)}
+                  aria-pressed={selected}
+                  aria-label={`${group.name}: ${status}`}
+                  title={`${group.name} · ${status}`}
+                  className="group absolute inset-0 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                >
+                  <span className={trackCx('absolute inset-x-0 top-0 h-5 truncate px-1 text-center text-[12.5px] leading-5 transition-colors',
+                    selected ? 'font-semibold text-foreground' : status === 'Failed' ? 'text-critical' : status === 'Running' ? 'text-primary' : 'text-muted-foreground group-hover:text-foreground')}>
+                    {group.name}
+                  </span>
+                  <span className="absolute left-1/2 -translate-x-1/2 -translate-y-1/2 transition-transform duration-200 group-hover:scale-110" style={{ top: TRACK_MAIN_Y }}>
+                    <TrackNode status={main} selected={selected} label={`${group.name}: ${status}`} />
+                  </span>
+
+                  {lanes.map((b, li) => {
+                    const y = TRACK_MAIN_Y + li * TRACK_LANE;
+                    return (
+                      <React.Fragment key={b.id}>
+                        {li > 0 && (
+                          <>
+                            {/* elbows leave the main line, run down to this lane and meet the branch node */}
+                            <span aria-hidden="true" className={trackCx('absolute rounded-bl-2xl border-b-[3px] border-l-[3px] transition-colors duration-500', TRACK_EDGE[b.status] || TRACK_EDGE.Pending)}
+                              style={{ left: '12%', width: 'calc(38% - 12px)', top: TRACK_MAIN_Y - 1.5, height: li * TRACK_LANE + 3 }} />
+                            <span aria-hidden="true" className={trackCx('absolute rounded-br-2xl border-b-[3px] border-r-[3px] transition-colors duration-500', TRACK_EDGE[b.status] || TRACK_EDGE.Pending)}
+                              style={{ right: '12%', width: 'calc(38% - 12px)', top: TRACK_MAIN_Y - 1.5, height: li * TRACK_LANE + 3 }} />
+                            <span className="absolute left-1/2 -translate-x-1/2 -translate-y-1/2" style={{ top: y }}>
+                              <TrackNode status={b.status} label={`${b.name}: ${b.status}`} />
+                            </span>
+                          </>
+                        )}
+                        <span title={b.name} className={trackCx('absolute truncate text-center text-[11.5px] leading-5', li === 0 && selected ? 'font-semibold text-foreground' : 'text-muted-foreground')} style={{ top: y + 18, left: '16%', right: '16%' }}>{b.name}</span>
+                      </React.Fragment>
+                    );
+                  })}
+                </button>
+              </div>
+            );
+          })}
+
+          <div role="presentation" className="relative" style={{ height }}>
+            <span className={edgeLabel}>End</span><span className={endDot} style={{ top: TRACK_MAIN_Y }} />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+// ---- PipelineStageTrack:end ----
 
 function PipelineForm({ initial, ports, toast, onSaved, onCancel }) {
   const isEdit = Boolean(initial?.id);
@@ -470,70 +629,7 @@ function PipelineExecutionScreen({ executionId, onBack, onHistory, toast }) {
                 </div>
               </div>
 
-              <div className="overflow-x-auto pb-2">
-                <div className="flex min-w-[720px] items-start">
-                  {groupedStages.map((group, index) => {
-                    const status = group.status;
-                    const style = PIPELINE_STATUS_STYLE[status] || PIPELINE_STATUS_STYLE.Pending;
-                    const active = selectedStage?.id === group.id;
-                    const isLast = index === groupedStages.length - 1;
-                    const connectorComplete = ['Success', 'Skipped'].includes(status);
-                    const connectorFailed = status === 'Failed' || status === 'Cancelled';
-                    const connectorRunning = status === 'Running';
-
-                    return (
-                      <React.Fragment key={group.id}>
-                        <button
-                          type="button"
-                          onClick={() => setSelectedStageId(group.id)}
-                          aria-pressed={active}
-                          className="flex w-[142px] shrink-0 flex-col items-center gap-2 rounded-lg text-center outline-none transition-transform hover:-translate-y-0.5 focus-visible:ring-2 focus-visible:ring-primary"
-                        >
-                          <span className={`grid size-11 place-items-center rounded-full border-2 shadow-sm transition-all duration-300 ${style.icon} ${active ? 'ring-4 ring-primary/15 scale-110' : ''}`} aria-label={`${group.name}: ${status}`}>
-                            {status === 'Running' ? (
-                              <Spinner s={19} />
-                            ) : status === 'Success' ? (
-                              <I n="ok" s={19} />
-                            ) : status === 'Failed' || status === 'Cancelled' ? (
-                              <I n="fail" s={19} />
-                            ) : status === 'Skipped' ? (
-                              <span className="text-lg font-bold leading-none" aria-hidden="true">—</span>
-                            ) : (
-                              <span className="size-2.5 rounded-full bg-current/70" aria-hidden="true" />
-                            )}
-                          </span>
-
-                          <span className={`w-full rounded-lg border px-2.5 py-2 transition-colors ${style.chip} ${active ? 'ring-1 ring-primary/30 shadow-sm' : ''}`}>
-                            <span className="block text-[11px] font-semibold">{index + 1}. {group.name}</span>
-                            <span className="mt-0.5 block text-[10px] opacity-80">{status}</span>
-                            {group.operations.length > 0 && (
-                              <span className="mt-1 block text-[9px] opacity-70">
-                                {group.operations.filter((operation) => normalizedStageStatus(operation.status) === 'Success').length}/{group.operations.length} operations
-                              </span>
-                            )}
-                          </span>
-                        </button>
-
-                        {!isLast && (
-                          <div className="relative mx-2 mt-[21px] h-1 min-w-6 flex-1 overflow-hidden rounded-full bg-muted">
-                            <div
-                              className={`absolute inset-y-0 left-0 rounded-full transition-all duration-500 ${
-                                connectorFailed ? 'bg-critical' :
-                                connectorComplete ? 'bg-healthy' :
-                                connectorRunning ? 'bg-primary' : 'bg-transparent'
-                              }`}
-                              style={{ width: connectorComplete || connectorFailed || connectorRunning ? '100%' : '0%' }}
-                            />
-                            {connectorRunning && (
-                              <div className="absolute inset-y-0 left-0 w-1/3 animate-indeterminate rounded-full bg-gradient-to-r from-transparent via-white/80 to-transparent" />
-                            )}
-                          </div>
-                        )}
-                      </React.Fragment>
-                    );
-                  })}
-                </div>
-              </div>
+              <PipelineStageTrack groups={groupedStages} selectedId={selectedStage?.id} onSelect={setSelectedStageId} />
 
               <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span className="flex items-center gap-2 font-medium">
