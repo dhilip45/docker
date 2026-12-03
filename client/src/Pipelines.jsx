@@ -109,6 +109,59 @@ const PIPELINE_STATUS_ICON = {
   Success: 'ok', Running: 'refresh', Failed: 'fail', Cancelled: 'fail', Pending: 'clock',
 };
 
+// ---- Run notifications ----
+// After "Run Pipeline" starts, a loading toast stays on screen until the run reaches a final state, then it is
+// updated to success, failed or cancelled. The watcher lives outside React state, so the result still appears
+// if the person navigates to another page while the pipeline is running.
+const TERMINAL_STATUSES = ['Success', 'Failed', 'Cancelled'];
+const watchedExecutions = new Set();
+
+const describeFailure = (detail) => {
+  const stages = detail?.stages || [];
+  const bad = stages.find((s) => normalizedStageStatus(s.status) === 'Failed');
+  const group = bad && PIPELINE_GROUPS.find((g) => g.id === getPipelineGroupId(bad));
+  return {
+    stage: group?.name || bad?.stage_name || 'Pipeline',
+    reason: bad?.error_message || bad?.message || detail?.execution?.error_message || 'See execution logs for details.',
+  };
+};
+
+function watchExecution({ executionId, pipelineName, toastId, toast }) {
+  if (watchedExecutions.has(executionId)) return;
+  watchedExecutions.add(executionId);
+
+  const finish = (detail) => {
+    const ex = detail.execution;
+    const status = normalizedStageStatus(ex.status);
+    const name = ex.pipeline_name || pipelineName;
+    const label = `Execution #${executionId}`;
+
+    if (status === 'Success') {
+      toast.update(toastId, `${name} finished every stage in ${fmtDur(ex.duration_s)}.`, 'success', { title: `${label} succeeded` });
+    } else if (status === 'Cancelled') {
+      toast.update(toastId, `${name} was cancelled before it finished.`, 'warning', { title: `${label} cancelled` });
+    } else {
+      const f = describeFailure(detail);
+      toast.update(toastId, `${f.stage}: ${f.reason}`, 'error', { title: `${label} failed`, duration: 10000 });
+    }
+  };
+
+  const poll = async () => {
+    try {
+      const d = await api(`/executions/${executionId}`, { quiet: true });
+      if (d?.execution && TERMINAL_STATUSES.includes(normalizedStageStatus(d.execution.status))) {
+        watchedExecutions.delete(executionId);
+        finish(d);
+        return;
+      }
+    } catch {
+      // The server may be briefly unreachable; keep trying until the run reports a final state.
+    }
+    window.setTimeout(poll, 2000);
+  };
+  window.setTimeout(poll, 1500);
+}
+
 // ---- PipelineStageTrack:start ----
 // Horizontal "Jenkins / GitHub Actions" style stage track. Purely visual: it only renders the grouped stage
 // statuses it is given (Success / Running / Failed / Cancelled / Skipped / Pending). It never invents progress.
@@ -866,7 +919,8 @@ export default function Pipelines({ ports, toast }) {
     setStartingId(p.id);
     try {
       const r = await api(`/pipelines/${p.id}/run`, { method: 'POST', body: {} });
-      toast.success(`Execution #${r.executionId} started for "${p.name}".`, { title: 'Pipeline started' });
+      const toastId = toast.loading(`Execution #${r.executionId} is running. This message updates when it finishes.`, { title: `Pipeline started · ${p.name}` });
+      watchExecution({ executionId: r.executionId, pipelineName: p.name, toastId, toast });
       list.reload();
       setExecId(r.executionId);
       setView('execution');

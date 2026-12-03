@@ -307,7 +307,7 @@ function ToastItem({ t, dismiss }) {
   </div>;
 }
 export const Toasts = ({ items, dismiss }) => (
-  <div className="pointer-events-none fixed right-4 top-[4.5rem] z-[100] flex w-[min(25rem,calc(100vw-2rem))] flex-col gap-2.5" role="region" aria-label="Notifications" aria-live="polite">
+  <div className="pointer-events-none fixed bottom-4 right-4 z-[100] flex w-[min(25rem,calc(100vw-2rem))] flex-col gap-2.5" role="region" aria-label="Notifications" aria-live="polite">
     {items.map((t) => <ToastItem key={t.id} t={t} dismiss={dismiss} />)}
   </div>
 );
