@@ -449,13 +449,7 @@ function PipelineForm({ initial, ports, toast, onSaved, onCancel }) {
                 {testsEnabled && testCommand.trim() && <span className="ml-2 font-mono text-xs text-muted-foreground">{testCommand.trim()}</span>}
               </dd>
             </dl>
-            <div className="mt-5 flex gap-2">
-              {/* <button type="submit" className={bp + ' flex-1'} disabled={saving}>
-                {saving ? <Spinner s={15} /> : <I n="check" s={15} />}
-                {isEdit ? 'Update Pipeline' : 'Save Pipeline'}
-              </button>
-              <button type="button" className={bs} onClick={onCancel} disabled={saving}>Cancel</button> */}
-            </div>
+
           </Section>
         </div>
       </div>

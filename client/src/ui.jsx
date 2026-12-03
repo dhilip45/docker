@@ -277,24 +277,37 @@ const TOAST = {
 };
 export const toastDuration = (type) => (TOAST[type] || TOAST.info)[3];
 function ToastItem({ t, dismiss }) {
-  const [ic, col, bar, ms] = TOAST[t.type] || TOAST.info, dur = t.duration ?? ms;
-  return <div role={t.type === 'error' ? 'alert' : 'status'} className={cn('group pointer-events-auto relative overflow-hidden rounded-xl border bg-card text-card-foreground shadow-window', t.leaving ? 'animate-toast-out' : 'animate-toast-in')}>
-    <span className={cn('absolute inset-y-0 left-0 w-1', bar)} />
-    <div className="flex items-start gap-3 py-3 pl-4 pr-3">
-      <span className={cn('mt-0.5 grid size-6 shrink-0 place-items-center rounded-full', col)} style={{ backgroundColor: 'color-mix(in srgb, currentColor 12%, transparent)' }}>
-        <I n={ic} s={15} c={t.type === 'loading' ? 'animate-spin' : 'animate-pop-in'} /></span>
+  const [ic, col, bar, ms] = TOAST[t.type] || TOAST.info;
+  const dur = t.duration ?? ms;
+
+  // A timeout guarantees dismissal even if CSS animations are throttled or skipped.
+  useEffect(() => {
+    if (dur <= 0 || t.leaving) return undefined;
+    const timer = window.setTimeout(() => dismiss(t.id), dur);
+    return () => window.clearTimeout(timer);
+  }, [t.id, t.rev, dur, t.leaving, dismiss]);
+
+  return <div role={t.type === 'error' ? 'alert' : 'status'}
+    className={cn('group pointer-events-auto relative overflow-hidden rounded-xl border bg-card/95 text-card-foreground shadow-[0_12px_36px_-12px_rgba(0,0,0,.28)] backdrop-blur-md transition-all duration-200',
+      'border-l-[3px]', t.type === 'error' ? 'border-l-critical' : t.type === 'warning' ? 'border-l-warning' : t.type === 'loading' ? 'border-l-primary' : 'border-l-healthy',
+      t.leaving ? 'animate-toast-out' : 'animate-toast-in')}>
+    <div className="flex items-start gap-3 px-4 py-3">
+      <span className={cn('mt-0.5 grid size-8 shrink-0 place-items-center rounded-full', col)}
+        style={{ backgroundColor: 'color-mix(in srgb, currentColor 12%, transparent)' }}>
+        <I n={ic} s={17} c={t.type === 'loading' ? 'animate-spin' : 'animate-pop-in'} />
+      </span>
       <div className="min-w-0 flex-1 text-sm">
-        {t.title && <p className="font-semibold leading-snug">{t.title}</p>}
-        <p className={cn('break-words leading-snug', t.title ? 'mt-0.5 text-[13px] text-muted-foreground' : 'font-medium')}>{t.msg}</p>
-        {t.action && <button className="mt-1.5 text-[13px] font-medium text-primary hover:underline" onClick={() => { t.action.onClick(); dismiss(t.id); }}>{t.action.label}</button>}
+        {t.title && <p className="font-semibold leading-snug tracking-tight">{t.title}</p>}
+        <p className={cn('break-words leading-relaxed', t.title ? 'mt-0.5 text-[13px] text-muted-foreground' : 'font-medium')}>{t.msg}</p>
+        {t.action && <button className="mt-1.5 text-[13px] font-semibold text-primary hover:underline" onClick={() => { t.action.onClick(); dismiss(t.id); }}>{t.action.label}</button>}
       </div>
-      <button className={ib + ' -m-1 opacity-60 hover:opacity-100'} onClick={() => dismiss(t.id)} aria-label="Dismiss notification"><I n="x" s={14} /></button>
+      <button className={ib + ' -mr-1 -mt-1 rounded-full opacity-60 hover:bg-muted hover:opacity-100'} onClick={() => dismiss(t.id)} aria-label="Dismiss notification"><I n="x" s={14} /></button>
     </div>
-    {dur > 0 && !t.leaving && <div className="h-0.5 w-full bg-muted/60"><div key={t.rev} className={cn('h-full origin-left animate-toast-bar group-hover:[animation-play-state:paused]', bar)} style={{ animationDuration: dur + 'ms', animationTimingFunction: 'linear' }} onAnimationEnd={() => dismiss(t.id)} /></div>}
+    {dur > 0 && !t.leaving && <div className="h-1 w-full bg-muted/50"><div className={cn('h-full origin-left', bar)} style={{ width: '100%', animation: `toast-shrink ${dur}ms linear forwards` }} /></div>}
   </div>;
 }
 export const Toasts = ({ items, dismiss }) => (
-  <div className="pointer-events-none fixed bottom-4 right-4 z-[100] flex w-[min(24rem,calc(100vw-2rem))] flex-col gap-2.5" role="region" aria-label="Notifications" aria-live="polite">
+  <div className="pointer-events-none fixed right-4 top-[4.5rem] z-[100] flex w-[min(25rem,calc(100vw-2rem))] flex-col gap-2.5" role="region" aria-label="Notifications" aria-live="polite">
     {items.map((t) => <ToastItem key={t.id} t={t} dismiss={dismiss} />)}
   </div>
 );
