@@ -91,11 +91,68 @@ module.exports = function mysqlStore() {
 
     activity: () => all(`
       (SELECT 'build' kind, CONCAT('Build #', id, ' ', image, ':', tag) title, status, created_at ts FROM builds ORDER BY id DESC LIMIT 10)
+      UNION ALL (SELECT 'pipeline', CONCAT('Pipeline ', pipeline_name, ' #', id), status, started_at FROM ci_pipeline_executions ORDER BY id DESC LIMIT 10)
       UNION ALL (SELECT 'push', CONCAT('Push ', image_ref), status, created_at FROM pushes ORDER BY id DESC LIMIT 10)
       UNION ALL (SELECT 'connection', CONCAT('Tested ', name), status, last_tested FROM connections WHERE last_tested IS NOT NULL ORDER BY last_tested DESC LIMIT 10)
       UNION ALL (SELECT 'deployment', CONCAT('Deployment ', image_ref), status, created_at FROM deployments ORDER BY id DESC LIMIT 10)
       ORDER BY ts DESC LIMIT 15`),
 
-    logOf: (kind, id) => one(`SELECT status,log FROM ${kind === 'build' ? 'builds' : 'pushes'} WHERE id=?`, [id]),
+    pipelines: {
+      list: () => all('SELECT * FROM ci_pipelines ORDER BY id DESC'),
+      get: (id) => one('SELECT * FROM ci_pipelines WHERE id=?', [+id]),
+      add: ({ build_args_json, env_keys_json, pre_commands_json, ...row }) => ins('ci_pipelines', {
+        ...row,
+        build_args_json: JSON.stringify(build_args_json || []),
+        env_keys_json: JSON.stringify(env_keys_json || []),
+        pre_commands_json: JSON.stringify(pre_commands_json || []),
+      }),
+      update: (id, { build_args_json, env_keys_json, pre_commands_json, ...f }) => upd('ci_pipelines', +id, {
+        ...f,
+        ...(build_args_json !== undefined ? { build_args_json: JSON.stringify(build_args_json || []) } : {}),
+        ...(env_keys_json !== undefined ? { env_keys_json: JSON.stringify(env_keys_json || []) } : {}),
+        ...(pre_commands_json !== undefined ? { pre_commands_json: JSON.stringify(pre_commands_json || []) } : {}),
+      }),
+      remove: (id) => db.query('DELETE FROM ci_pipelines WHERE id=?', [+id]),
+      runningExecution: (pipelineId) => one('SELECT id FROM ci_pipeline_executions WHERE pipeline_id=? AND status="Running" LIMIT 1', [+pipelineId]),
+      failInterrupted: async () => {
+        await db.query('UPDATE ci_pipeline_executions SET status="Failed", finished_at=NOW(), error_message="Server restarted during execution" WHERE status="Running"');
+        await db.query('UPDATE ci_pipeline_stages SET status="Failed", finished_at=NOW(), message="Interrupted by server restart" WHERE status="Running"');
+        await db.query('UPDATE ci_pipelines SET status="Failed" WHERE status="Running"');
+      },
+    },
+
+    executions: {
+      list: ({ pipelineId } = {}) => {
+        const w = pipelineId ? 'WHERE e.pipeline_id=?' : '';
+        const p = pipelineId ? [+pipelineId] : [];
+        return all(`SELECT e.id, e.pipeline_id, e.pipeline_name, e.repo, e.url, e.branch, e.build_type, e.image, e.tag,
+          e.status, e.current_stage, e.progress, e.started_at, e.finished_at, e.duration_s, e.error_message,
+          t.enabled tests_enabled, t.total_tests, t.total_runs, t.passed_tests, t.failed_tests, t.skipped_tests, t.duration_ms test_duration_ms, t.status test_status
+          FROM ci_pipeline_executions e
+          LEFT JOIN ci_pipeline_test_results t ON t.execution_id = e.id
+          ${w} ORDER BY e.id DESC LIMIT 200`, p);
+      },
+      get: (id) => one('SELECT * FROM ci_pipeline_executions WHERE id=?', [+id]),
+      add: (row) => ins('ci_pipeline_executions', row),
+      update: (id, f) => upd('ci_pipeline_executions', +id, f),
+      stages: (executionId) => all('SELECT * FROM ci_pipeline_stages WHERE execution_id=? ORDER BY stage_order ASC', [+executionId]),
+      addStages: async (executionId, stages) => {
+        for (const s of stages) await ins('ci_pipeline_stages', { execution_id: +executionId, ...s });
+      },
+      updateStage: async (executionId, stageKey, f) => {
+        const ks = Object.keys(f); if (!ks.length) return;
+        const sets = ks.map((k) => (f[k] === NOW ? `\`${k}\`=NOW()` : `\`${k}\`=?`)).join(',');
+        await db.query(`UPDATE ci_pipeline_stages SET ${sets} WHERE execution_id=? AND stage_key=?`, [...ks.filter((k) => f[k] !== NOW).map((k) => f[k]), +executionId, stageKey]);
+      },
+      getTestResult: (executionId) => one('SELECT * FROM ci_pipeline_test_results WHERE execution_id=?', [+executionId]),
+      upsertTestResult: async (executionId, f) => {
+        const cur = await one('SELECT id FROM ci_pipeline_test_results WHERE execution_id=?', [+executionId]);
+        if (cur) return upd('ci_pipeline_test_results', cur.id, f);
+        return ins('ci_pipeline_test_results', { execution_id: +executionId, ...f });
+      },
+      logOf: (id) => one('SELECT status,log FROM ci_pipeline_executions WHERE id=?', [+id]),
+    },
+
+    logOf: (kind, id) => one(`SELECT status,log FROM ${kind === 'build' ? 'builds' : kind === 'execution' ? 'ci_pipeline_executions' : 'pushes'} WHERE id=?`, [id]),
   };
 };

@@ -6,6 +6,7 @@ import {
   PanelLeft, ChevronDown, ChevronLeft, ChevronRight, GitBranch, CloudUpload, Server, Lock, LayoutDashboard, Plus, PlusCircle, History, Container, KeyRound, SlidersHorizontal,
   Settings, Menu, Search, Trash2, Eye, EyeOff, Upload, FileText, Folder, X, Play, Pencil, Plug, Moon, Sun, Terminal, Rocket, Check, CheckCircle2,
   AlertTriangle, XCircle, Loader2, Info, ShieldCheck, ShieldAlert, Activity, FileKey, RefreshCw, Inbox, Gauge, Database, Calendar, Wifi, WifiOff, MemoryStick,
+  Workflow, FlaskConical, SkipForward, Clock, ArrowLeft, Square,
 } from 'lucide-react';
 
 // One icon set (Lucide), one size and one stroke width everywhere. Names are kept short for use as <I n="..." />.
@@ -16,6 +17,7 @@ const ICONS = {
   term: Terminal, branch: GitBranch, rocket: Rocket, check: Check, ok: CheckCircle2, warn: AlertTriangle, fail: XCircle, spin: Loader2, info: Info,
   shield: ShieldCheck, shieldx: ShieldAlert, activity: Activity, sshkey: FileKey, refresh: RefreshCw, inbox: Inbox, gauge: Gauge,
   db: Database, cal: Calendar, wifi: Wifi, wifioff: WifiOff, mem: MemoryStick,
+  pipeline: Workflow, test: FlaskConical, skip: SkipForward, clock: Clock, back: ArrowLeft, stop: Square,
 };
 export const I = ({ n, s = 16, c = '' }) => { const C = ICONS[n]; return C ? <C size={s} strokeWidth={1.75} className={c} aria-hidden="true" /> : null; };
 
@@ -32,9 +34,15 @@ export const TYPES = ['Docker Hub', 'GitHub Container Registry', 'AWS Elastic Co
 
 const SC = {
   Success: 'border-healthy/30 bg-healthy/10 text-healthy',
+  Passed: 'border-healthy/30 bg-healthy/10 text-healthy',
   Failed: 'border-critical/30 bg-critical/10 text-critical',
   Running: 'border-info/30 bg-info/10 text-info',
   Queued: 'border-info/30 bg-info/10 text-info',
+  Ready: 'border-primary/30 bg-primary/10 text-primary dark:text-accent-foreground',
+  Draft: 'border-border bg-muted text-muted-foreground',
+  Pending: 'border-border bg-muted/60 text-muted-foreground',
+  Skipped: 'border-border bg-muted/70 text-muted-foreground',
+  Cancelled: 'border-warning/30 bg-warning/10 text-warning',
   Connected: 'border-healthy/30 bg-healthy/10 text-healthy',
   Disconnected: 'border-critical/30 bg-critical/10 text-critical',
   'Authentication Failed': 'border-warning/30 bg-warning/10 text-warning',
@@ -387,9 +395,9 @@ export const Term = ({ lines, h = 'h-56' }) => {
   </div>;
 };
 
-export function LogModal({ id, title, onClose }) {
+export function LogModal({ id, title, onClose, streamPath }) {
   const [lines, setLines] = useState([]); const [st, setSt] = useState('Running');
-  useEffect(() => { const es = stream(`/builds/${id}/logs`, (l) => setLines((x) => [...x, l]), setSt); return () => es.close(); }, [id]);
+  useEffect(() => { const es = stream(streamPath || `/builds/${id}/logs`, (l) => setLines((x) => [...x, l]), setSt); return () => es.close(); }, [id, streamPath]);
   return <Modal title={title} onClose={onClose}><div className="mb-3"><Badge s={st} /></div><Term lines={lines} h="h-72" /></Modal>;
 }
 

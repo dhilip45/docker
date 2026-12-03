@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api, prefetch } from './api.js';
 import { I, ib, cn, PageHeader, Tip, Toasts, TopBar, BootScreen, OfflineBanner, StorageBadge } from './ui.jsx';
 import CreateBuild from './CreateBuild.jsx';
+import Pipelines from './Pipelines.jsx';
 import Connections from './Connections.jsx';
 import Home from './Home.jsx';
 import { Deployments, DeploymentHistory } from './Cd.jsx';
@@ -10,13 +11,14 @@ import { Dashboard, History, Images, Creds, Config, Settings } from './pages.jsx
 // Sidebar order: Dashboard, CI (collapsible), CD (collapsible), Configuration, Settings (always last).
 const TOP = [['home', 'Dashboard', 'home']];
 const GROUPS = [
-  { id: 'ci', label: 'CI', title: 'Continuous Integration', icon: 'ci', items: [['dash', 'CI Dashboard', 'dash'], ['create', 'Create Build', 'create'], ['hist', 'Build History', 'hist'], ['images', 'Docker Images', 'box'], ['creds', 'Registry Credentials', 'key']] },
+  { id: 'ci', label: 'CI', title: 'Continuous Integration', icon: 'ci', items: [['dash', 'CI Dashboard', 'dash'], ['pipelines', 'CI Pipeline', 'pipeline'], ['create', 'Create Build', 'create'], ['hist', 'Build History', 'hist'], ['images', 'Docker Images', 'box'], ['creds', 'Registry Credentials', 'key']] },
   { id: 'cd', label: 'CD', title: 'Continuous Deployment', icon: 'cd', items: [['connections', 'Connections', 'server'], ['deploy', 'Deployments', 'rocket'], ['dhist', 'Deployment History', 'hist']] },
 ];
 const STANDALONE = [['config', 'Configuration', 'sl'], ['settings', 'Settings', 'gear']];
 const META = {
   home: ['Dashboard', 'Continuous integration and deployment at a glance.'],
   dash: ['CI Dashboard', 'Build activity, images and repositories.'],
+  pipelines: ['CI Pipeline', 'Create, manage and execute automated Docker CI pipelines.'],
   create: ['Create Build', 'Clone a repository, build a Docker image and push it when you are ready.'],
   hist: ['Build History', 'Every build with its status, duration and logs.'],
   images: ['Docker Images', 'Images built on this host.'],
@@ -28,7 +30,7 @@ const META = {
   settings: ['Settings', 'Appearance and API access.'],
 };
 // Hovering a nav item warms the cache for that page, so it opens with data already there.
-const PREFETCH = { home: ['/dashboard', '/cd/summary', '/activity'], dash: ['/dashboard', '/builds?q='], hist: ['/builds?'], images: ['/images'], creds: ['/credentials'], connections: ['/connections'], deploy: ['/cd/summary'], dhist: ['/cd/summary'], config: ['/config', '/credentials'] };
+const PREFETCH = { home: ['/dashboard', '/cd/summary', '/activity'], dash: ['/dashboard', '/builds?q='], pipelines: ['/pipelines', '/executions'], hist: ['/builds?'], images: ['/images'], creds: ['/credentials'], connections: ['/connections'], deploy: ['/cd/summary'], dhist: ['/cd/summary'], config: ['/config', '/credentials'] };
 const groupOf = (p) => GROUPS.find((g) => g.items.some((i) => i[0] === p))?.id;
 const fromHash = () => { const h = location.hash.replace(/^#\/?/, ''); return META[h] ? h : 'home'; };
 
@@ -212,6 +214,7 @@ export default function App() {
           <PageHeader title={title} description={description} />
           {page === 'home' && <Home go={go} />}
           {page === 'dash' && <Dashboard go={go} />}
+          {page === 'pipelines' && <Pipelines ports={ports} toast={toast} />}
           {page === 'create' && <CreateBuild ports={ports} savePorts={savePorts} toast={toast} />}
           {page === 'hist' && <History />}
           {page === 'images' && <Images toast={toast} />}

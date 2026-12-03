@@ -3,8 +3,8 @@
 const { NOW } = require('./common');
 
 module.exports = function memoryStore() {
-  const seq = { creds: 0, builds: 0, pushes: 0, conns: 0 };
-  const t = { settings: new Map(), creds: [], builds: [], pushes: [], conns: [], hosts: new Map(), deployments: [] };
+  const seq = { creds: 0, builds: 0, pushes: 0, conns: 0, pipelines: 0, execs: 0, stages: 0, tests: 0 };
+  const t = { settings: new Map(), creds: [], builds: [], pushes: [], conns: [], hosts: new Map(), deployments: [], pipelines: [], execs: [], stages: [], tests: [] };
   const CAP = 500;   // keep memory bounded
   const apply = (row, fields) => { for (const [k, v] of Object.entries(fields)) row[k] = v === NOW ? new Date() : v; return row; };
   const find = (arr, id) => arr.find((x) => x.id === +id) || null;
@@ -90,6 +90,7 @@ module.exports = function memoryStore() {
     activity: async () => {
       const rows = [
         ...desc(t.builds).slice(0, 10).map((b) => ({ kind: 'build', title: `Build #${b.id} ${b.image}:${b.tag}`, status: b.status, ts: b.created_at })),
+        ...desc(t.execs).slice(0, 10).map((e) => ({ kind: 'pipeline', title: `Pipeline ${e.pipeline_name} #${e.id}`, status: e.status, ts: e.started_at })),
         ...desc(t.pushes).slice(0, 10).map((p) => ({ kind: 'push', title: `Push ${p.image_ref}`, status: p.status, ts: p.created_at })),
         ...t.conns.filter((c) => c.last_tested).sort((a, b) => b.last_tested - a.last_tested).slice(0, 10).map((c) => ({ kind: 'connection', title: `Tested ${c.name}`, status: c.status, ts: c.last_tested })),
         ...desc(t.deployments).slice(0, 10).map((d) => ({ kind: 'deployment', title: `Deployment ${d.image_ref}`, status: d.status, ts: d.created_at })),
@@ -97,6 +98,84 @@ module.exports = function memoryStore() {
       return rows.sort((a, b) => b.ts - a.ts).slice(0, 15);
     },
 
-    logOf: async (kind, id) => { const r = find(kind === 'build' ? t.builds : t.pushes, id); return r ? { status: r.status, log: r.log } : null; },
+    pipelines: {
+      list: async () => desc(t.pipelines).map((x) => ({ ...x })),
+      get: async (id) => { const r = find(t.pipelines, id); return r ? { ...r } : null; },
+      add: async (row) => {
+        const now = new Date();
+        const r = {
+          id: ++seq.pipelines,
+          status: 'Ready',
+          last_execution_id: null,
+          last_executed_at: null,
+          ...row,
+          created_at: now,
+          updated_at: now,
+        };
+        t.pipelines.push(r);
+        return r.id;
+      },
+      update: async (id, f) => { const r = find(t.pipelines, id); if (r) { apply(r, f); r.updated_at = new Date(); } },
+      remove: async (id) => drop(t.pipelines, id),
+      runningExecution: async (pipelineId) => {
+        const r = t.execs.find((e) => e.pipeline_id === +pipelineId && e.status === 'Running');
+        return r ? { id: r.id } : null;
+      },
+      failInterrupted: async () => {
+        const now = new Date();
+        t.execs.forEach((e) => { if (e.status === 'Running') { e.status = 'Failed'; e.finished_at = now; e.error_message = 'Server restarted during execution'; } });
+        t.stages.forEach((s) => { if (s.status === 'Running') { s.status = 'Failed'; s.finished_at = now; s.message = 'Interrupted by server restart'; } });
+        t.pipelines.forEach((p) => { if (p.status === 'Running') p.status = 'Failed'; });
+      },
+    },
+
+    executions: {
+      list: async ({ pipelineId } = {}) => desc(t.execs)
+        .filter((e) => !pipelineId || e.pipeline_id === +pipelineId)
+        .slice(0, 200)
+        .map((e) => {
+          const tr = t.tests.find((x) => x.execution_id === e.id);
+          return {
+            ...e,
+            tests_enabled: tr ? tr.enabled : 0,
+            total_tests: tr ? tr.total_tests : null,
+            total_runs: tr ? tr.total_runs : null,
+            passed_tests: tr ? tr.passed_tests : null,
+            failed_tests: tr ? tr.failed_tests : null,
+            skipped_tests: tr ? tr.skipped_tests : null,
+            test_duration_ms: tr ? tr.duration_ms : null,
+            test_status: tr ? tr.status : 'Skipped',
+          };
+        }),
+      get: async (id) => { const r = find(t.execs, id); return r ? { ...r } : null; },
+      add: async (row) => {
+        const r = { id: ++seq.execs, status: 'Running', progress: 0, finished_at: null, duration_s: null, error_message: null, log: null, ...row, started_at: new Date() };
+        t.execs.push(r); if (t.execs.length > CAP) t.execs.shift();
+        return r.id;
+      },
+      update: async (id, f) => { const r = find(t.execs, id); if (r) apply(r, f); },
+      stages: async (executionId) => t.stages.filter((s) => s.execution_id === +executionId).sort((a, b) => a.stage_order - b.stage_order).map((s) => ({ ...s })),
+      addStages: async (executionId, stages) => {
+        for (const s of stages) t.stages.push({ id: ++seq.stages, execution_id: +executionId, started_at: null, finished_at: null, duration_ms: null, message: null, log: null, ...s });
+      },
+      updateStage: async (executionId, stageKey, f) => {
+        const s = t.stages.find((x) => x.execution_id === +executionId && x.stage_key === stageKey);
+        if (s) apply(s, f);
+      },
+      getTestResult: async (executionId) => { const r = t.tests.find((x) => x.execution_id === +executionId); return r ? { ...r } : null; },
+      upsertTestResult: async (executionId, f) => {
+        let r = t.tests.find((x) => x.execution_id === +executionId);
+        if (r) { apply(r, f); return r.id; }
+        r = { id: ++seq.tests, execution_id: +executionId, enabled: 0, test_command: null, total_tests: null, total_runs: null, passed_tests: null, failed_tests: null, skipped_tests: null, duration_ms: null, status: 'Skipped', failed_details: null, created_at: new Date(), ...f };
+        t.tests.push(r);
+        return r.id;
+      },
+      logOf: async (id) => { const r = find(t.execs, id); return r ? { status: r.status, log: r.log } : null; },
+    },
+
+    logOf: async (kind, id) => {
+      const r = find(kind === 'build' ? t.builds : kind === 'execution' ? t.execs : t.pushes, id);
+      return r ? { status: r.status, log: r.log } : null;
+    },
   };
 };

@@ -18,7 +18,7 @@ const Stat = ({ icon, label, value, note, tone, loading }) => (
 );
 const Group = ({ title, children, cols }) => <div><h2 className="mb-3 text-sm font-semibold text-muted-foreground">{title}</h2><div className={cn('grid gap-4', cols)}>{children}</div></div>;
 
-const KIND = { build: ['ci', 'Build'], push: ['up', 'Push'], connection: ['server', 'Connection'], deployment: ['rocket', 'Deployment'] };
+const KIND = { build: ['ci', 'Build'], pipeline: ['pipeline', 'Pipeline'], push: ['up', 'Push'], connection: ['server', 'Connection'], deployment: ['rocket', 'Deployment'] };
 
 // Global dashboard: every number comes from the backend. Nothing is simulated, and a server is only
 // shown as Connected if its last real SSH test succeeded.

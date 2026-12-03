@@ -9,6 +9,7 @@ const { encrypt, decrypt, run, redact } = require('./lib');
 const store = require('./store');
 const logger = require('./logger');
 const registerConnections = require('./connections');
+const registerPipelines = require('./pipelines');
 
 const L = { app: logger('app', 'server'), http: logger('http', 'api'), store: logger('storage', store.mode), build: logger('ci', 'builds'), push: logger('ci', 'push'),
   git: logger('ci', 'git'), img: logger('ci', 'images'), cred: logger('ci', 'credentials') };
@@ -357,6 +358,12 @@ app.get('/api/push/:id/logs', stream('push', 'pushes'));
 // ---------- CD: connections (SSH), dashboard summary, activity ----------
 registerConnections(app, { store, encrypt, decrypt, h, need, httpErr });
 
+// ---------- CI: pipelines, executions, optional test results ----------
+registerPipelines(app, {
+  store, encrypt, decrypt, run, redact, h, need, httpErr, cfg,
+  RE, FOLDERS, inside, gitEnv, gitAuth, genFiles, jobs, newJob, emit, finish, schedule, env, logger,
+});
+
 // ---------- serve the built frontend (single-port deployment) ----------
 const dist = path.join(__dirname, '..', '..', 'client', 'dist');
 if (require('fs').existsSync(dist)) {
@@ -392,6 +399,7 @@ app.listen(port, host, () => L.app.info('listen', `http://${host}:${port}`));
 prepareStorage().then(async () => {
   // Builds interrupted by a restart cannot resume; mark them failed.
   await store.builds.failInterrupted();
+  await store.pipelines.failInterrupted();
   state.ready = true; state.error = null;
   L.store.info('ready', store.enabled ? `MySQL ${require('./dbconfig').describe()}` : 'MySQL disabled, keeping data in session memory (lost on restart)');
 }).catch((e) => { L.store.error('start', `failed: ${e.message}`); process.exit(1); });
