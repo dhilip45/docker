@@ -29,14 +29,34 @@ const fmtMs = (ms) => {
 
 // Four compact visual groups. The backend stages remain unchanged.
 const PIPELINE_GROUPS = [
-  { id: 'git', name: 'Git Checkout', icon: 'git', keywords: ['git clone', 'branch checkout', 'repository validation', 'git checkout'] },
-  { id: 'prebuild', name: 'Pre-Command', icon: 'terminal', keywords: ['pre-command', 'pre command', 'prebuild', 'pre-build', 'dockerfile validation', 'build configuration validation'] },
-  { id: 'build', name: 'Docker Build', icon: 'docker', keywords: ['docker image build', 'image build verification', 'image verification', 'trivy', 'security scan'] },
-  { id: 'registration', name: 'Image Registration', icon: 'image', keywords: ['image registration', 'test execution', 'final pipeline result', 'register image'] },
+  {
+    id: 'git',
+    name: 'Git Checkout',
+    icon: 'git',
+    keywords: ['git clone', 'branch checkout', 'repository validation', 'git checkout'],
+  },
+  {
+    id: 'prebuild',
+    name: 'Pre-Command',
+    icon: 'terminal',
+    keywords: ['pre-command', 'pre command', 'prebuild', 'pre-build', 'dockerfile validation', 'build configuration validation'],
+  },
+  {
+    id: 'build',
+    name: 'Docker Build',
+    icon: 'docker',
+    keywords: ['docker image build', 'image build verification', 'image verification', 'trivy', 'security scan'],
+  },
+  {
+    id: 'registration',
+    name: 'Image Registration',
+    icon: 'image',
+    keywords: ['image registration', 'register image', 'test execution'],
+  },
 ];
 
 const normalizedStageStatus = (status) => {
-  const value = String(status || 'Pending').trim().toLowerCase().replace(/[\s-]+/g, '_');
+  const value = String(status || 'Pending').trim().toLowerCase().replace(/[\\s-]+/g, '_');
   if (['success', 'completed', 'complete', 'passed'].includes(value)) return 'Success';
   if (['running', 'in_progress', 'processing'].includes(value)) return 'Running';
   if (['failed', 'failure', 'error'].includes(value)) return 'Failed';
@@ -47,30 +67,32 @@ const normalizedStageStatus = (status) => {
 
 const getPipelineGroupId = (stage) => {
   const name = String(stage.stage_name || '').trim().toLowerCase();
-  const matched = PIPELINE_GROUPS.find((group) => group.keywords.some((keyword) => name.includes(keyword)));
-  if (matched) return matched.id;
 
-  // Keep unexpected backend stage names visible using their existing stage order.
-  // Expected default sequence: Git operations, validation, image build, registration/tests/result.
-  const order = Number(stage.stage_order);
-  if (Number.isFinite(order)) {
-    if (order <= 3) return 'git';
-    if (order === 4) return 'prebuild';
-    if (order === 5) return 'build';
-    return 'registration';
-  }
-  return 'registration';
+  // "Final Pipeline Result" is an execution summary, not a real operation.
+  // Keep it out of the four stage groups so an overall failed result cannot
+  // incorrectly make Image Registration appear to have failed.
+  if (name.includes('final pipeline result') || name === 'pipeline result') return null;
+
+  const matched = PIPELINE_GROUPS.find((group) =>
+    group.keywords.some((keyword) => name.includes(keyword))
+  );
+  return matched?.id || null;
 };
 
 const getPipelineGroupStatus = (operations) => {
   if (!operations.length) return 'Pending';
+
   const statuses = operations.map((stage) => normalizedStageStatus(stage.status));
+
   if (statuses.includes('Failed')) return 'Failed';
   if (statuses.includes('Cancelled')) return 'Cancelled';
   if (statuses.includes('Running')) return 'Running';
+
+  // A group is complete only after every operation assigned to it is terminal.
   if (statuses.every((status) => status === 'Success' || status === 'Skipped')) {
     return statuses.every((status) => status === 'Skipped') ? 'Skipped' : 'Success';
   }
+
   return 'Pending';
 };
 
@@ -84,7 +106,7 @@ const PIPELINE_STATUS_STYLE = {
 };
 
 const PIPELINE_STATUS_ICON = {
-  Success: 'ok', Running: 'refresh', Failed: 'fail', Cancelled: 'fail', Skipped: 'skip', Pending: 'clock',
+  Success: 'ok', Running: 'refresh', Failed: 'fail', Cancelled: 'fail', Pending: 'clock',
 };
 
 function PipelineForm({ initial, ports, toast, onSaved, onCancel }) {
@@ -348,6 +370,7 @@ function PipelineExecutionScreen({ executionId, onBack, onHistory, toast }) {
   }), [stages]);
   const selectedStage = groupedStages.find((group) => group.id === selectedStageId) || groupedStages[0];
   const completedStages = groupedStages.filter((group) => ['Success', 'Skipped'].includes(group.status)).length;
+  const failedGroup = groupedStages.find((group) => group.status === 'Failed');
   const testResult = detail?.testResult;
   const isRunning = exec?.status === 'Running';
 
@@ -432,12 +455,14 @@ function PipelineExecutionScreen({ executionId, onBack, onHistory, toast }) {
               </div>
             </div>
 
-            {/* Four-stage horizontal pipeline tracker */}
+            {/* Four-stage sequential pipeline tracker */}
             <div className="rounded-xl border bg-surface/60 p-3.5">
               <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <div className="text-sm font-semibold">Pipeline stages</div>
-                  <div className="text-xs text-muted-foreground">Live status across four execution stages</div>
+                  <div className="text-xs text-muted-foreground">
+                    Each stage runs until its operations finish, then the next stage starts.
+                  </div>
                 </div>
                 <div className="flex items-center gap-2">
                   <span className="text-xs font-mono text-muted-foreground">{completedStages}/4 completed</span>
@@ -446,33 +471,62 @@ function PipelineExecutionScreen({ executionId, onBack, onHistory, toast }) {
               </div>
 
               <div className="overflow-x-auto pb-2">
-                <div className="flex min-w-[680px] items-start">
+                <div className="flex min-w-[720px] items-start">
                   {groupedStages.map((group, index) => {
                     const status = group.status;
                     const style = PIPELINE_STATUS_STYLE[status] || PIPELINE_STATUS_STYLE.Pending;
                     const active = selectedStage?.id === group.id;
+                    const isLast = index === groupedStages.length - 1;
+                    const connectorComplete = ['Success', 'Skipped'].includes(status);
+                    const connectorFailed = status === 'Failed' || status === 'Cancelled';
+                    const connectorRunning = status === 'Running';
+
                     return (
                       <React.Fragment key={group.id}>
                         <button
                           type="button"
                           onClick={() => setSelectedStageId(group.id)}
                           aria-pressed={active}
-                          className="flex min-w-[132px] flex-col items-center gap-2 rounded-lg text-center outline-none transition-transform hover:-translate-y-0.5 focus-visible:ring-2 focus-visible:ring-primary"
+                          className="flex w-[142px] shrink-0 flex-col items-center gap-2 rounded-lg text-center outline-none transition-transform hover:-translate-y-0.5 focus-visible:ring-2 focus-visible:ring-primary"
                         >
-                          <span className={`grid size-10 place-items-center rounded-full shadow-sm transition-all duration-300 ${style.icon} ${active ? 'ring-4 ring-primary/15 scale-110' : ''}`}>
-                            {status === 'Running' ? <Spinner s={18} /> : status === 'Pending' ? STAGE_ICON.Pending : <I n={PIPELINE_STATUS_ICON[status] || 'skip'} s={18} />}
+                          <span className={`grid size-11 place-items-center rounded-full border-2 shadow-sm transition-all duration-300 ${style.icon} ${active ? 'ring-4 ring-primary/15 scale-110' : ''}`} aria-label={`${group.name}: ${status}`}>
+                            {status === 'Running' ? (
+                              <Spinner s={19} />
+                            ) : status === 'Success' ? (
+                              <I n="ok" s={19} />
+                            ) : status === 'Failed' || status === 'Cancelled' ? (
+                              <I n="fail" s={19} />
+                            ) : status === 'Skipped' ? (
+                              <span className="text-lg font-bold leading-none" aria-hidden="true">—</span>
+                            ) : (
+                              <span className="size-2.5 rounded-full bg-current/70" aria-hidden="true" />
+                            )}
                           </span>
+
                           <span className={`w-full rounded-lg border px-2.5 py-2 transition-colors ${style.chip} ${active ? 'ring-1 ring-primary/30 shadow-sm' : ''}`}>
                             <span className="block text-[11px] font-semibold">{index + 1}. {group.name}</span>
                             <span className="mt-0.5 block text-[10px] opacity-80">{status}</span>
+                            {group.operations.length > 0 && (
+                              <span className="mt-1 block text-[9px] opacity-70">
+                                {group.operations.filter((operation) => normalizedStageStatus(operation.status) === 'Success').length}/{group.operations.length} operations
+                              </span>
+                            )}
                           </span>
                         </button>
-                        {index < groupedStages.length - 1 && (
-                          <div className="mx-2 mt-[19px] h-1 min-w-5 flex-1 overflow-hidden rounded-full bg-muted">
+
+                        {!isLast && (
+                          <div className="relative mx-2 mt-[21px] h-1 min-w-6 flex-1 overflow-hidden rounded-full bg-muted">
                             <div
-                              className={`h-full rounded-full transition-all duration-700 ${style.line} ${status === 'Running' ? 'animate-pulse' : ''}`}
-                              style={{ width: ['Success', 'Skipped'].includes(status) ? '100%' : status === 'Running' ? '55%' : status === 'Failed' ? '100%' : '0%' }}
+                              className={`absolute inset-y-0 left-0 rounded-full transition-all duration-500 ${
+                                connectorFailed ? 'bg-critical' :
+                                connectorComplete ? 'bg-healthy' :
+                                connectorRunning ? 'bg-primary' : 'bg-transparent'
+                              }`}
+                              style={{ width: connectorComplete || connectorFailed || connectorRunning ? '100%' : '0%' }}
                             />
+                            {connectorRunning && (
+                              <div className="absolute inset-y-0 left-0 w-1/3 animate-indeterminate rounded-full bg-gradient-to-r from-transparent via-white/80 to-transparent" />
+                            )}
                           </div>
                         )}
                       </React.Fragment>
@@ -480,16 +534,19 @@ function PipelineExecutionScreen({ executionId, onBack, onHistory, toast }) {
                   })}
                 </div>
               </div>
+
               <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span className="flex items-center gap-2 font-medium">
                   {isRunning && <Spinner s={13} />}
                   {isRunning
-                    ? `Running stage: ${stages.find((stage) => normalizedStageStatus(stage.status) === 'Running')?.stage_name || 'Initializing…'}`
+                    ? `Running stage: ${groupedStages.find((group) => group.status === 'Running')?.name || stages.find((stage) => normalizedStageStatus(stage.status) === 'Running')?.stage_name || 'Initializing…'}`
                     : exec.status === 'Success'
                       ? 'All pipeline stages completed successfully'
                       : exec.status === 'Cancelled'
                         ? 'Pipeline execution was cancelled'
-                        : exec.error_message || 'Pipeline execution failed'}
+                        : failedGroup?.name
+                          ? `${failedGroup.name} failed: ${stages.find((stage) => getPipelineGroupId(stage) === failedGroup.id && normalizedStageStatus(stage.status) === 'Failed')?.error_message || exec.error_message || 'See execution logs for details.'}`
+                          : exec.error_message || 'Pipeline execution failed'}
                 </span>
                 {exec.progress != null && <span className="font-mono text-muted-foreground">{exec.progress}%</span>}
               </div>
