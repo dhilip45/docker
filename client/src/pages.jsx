@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { api, useLoad, useApi, fmtDate, fmtDur, getToken, setToken } from './api.js';
 import { I, card, inp, bp, bs, bgh, ib, TYPES, Badge, Td, Table, Section, Field, ErrBox, Modal, ConfirmDialog, LogModal, PushPanel, Select, DatePicker, Switch, SkelStat, SkelList, SkelForm, Spinner } from './ui.jsx';
-import { PortsForm } from './CreateBuild.jsx';
+import { PortsForm } from './buildForm.jsx';
 
 // https://github.com/org/repo.git -> org/repo (full URL stays in the tooltip)
 const short = (u) => String(u).replace(/^(https:\/\/|git@)[^/:]+[/:]/, '').replace(/\.git$/, '');
@@ -31,18 +31,18 @@ export function Dashboard({ go }) {
     <div className="grid grid-cols-2 xl:grid-cols-4 gap-4">{d.loading ? [0, 1, 2, 3].map((i) => <SkelStat key={i} />) : stats.map(([l, v, pill, note]) => <div key={l} className={card + ' p-3 min-h-[90px]'}><div className="text-sm text-muted-foreground">{l}</div><div className="flex items-center justify-between mt-1.5"><span className="text-[26px] leading-none">{v}</span><span className="flex items-center gap-1.5 text-xs text-foreground/80">{pill && <span className={'text-[11.5px] px-1.5 py-0.5 rounded-[3px] font-medium ' + (pill[0] === 'up' ? 'bg-green-50 text-green-600 dark:bg-green-950/40 dark:text-green-400' : 'bg-red-50 text-critical dark:bg-red-950/40 dark:text-red-400')}>{pill[1]}</span>}{note}</span></div></div>)}</div>
     <div className="flex items-center justify-between gap-3 flex-wrap mt-2 pb-5 border-b border-border dark:border-border">
       <div className="flex items-center gap-3"><div className="w-10 h-10 rounded-lg border border-border dark:border-input grid place-items-center text-foreground/80 shadow-sm"><I n="box" s={19} /></div><div><h2 className="text-[19px] leading-tight">Builds</h2><p className="text-[12.5px] text-foreground/80">Track and start your image builds</p></div></div>
-      <div className="flex gap-3"><button className={bgh} onClick={() => go('hist')}><I n="hist" s={16} />Build history</button><button className={bp} onClick={() => go('create')}><I n="plus" s={16} />New build</button></div>
+      <div className="flex gap-3"><button className={bgh} onClick={() => go('hist')}><I n="hist" s={16} />Build history</button><button className={bp} onClick={() => go('pipelines/create')}><I n="plus" s={16} />New build</button></div>
     </div>
     <div className="grid lg:grid-cols-3 gap-4">
       <Section icon="dash" title="Build status overview">
         {d.loading ? <SkelList rows={3} /> : <><div className="flex h-3 rounded overflow-hidden mb-4 bg-muted"><div className="bg-healthy" style={{ flex: n('success') }} /><div className="bg-critical" style={{ flex: n('failed') }} /><div className="bg-primary" style={{ flex: n('running') }} /></div>
         {[['Success', n('success'), 'bg-healthy'], ['Failed', n('failed'), 'bg-critical'], ['Running', n('running'), 'bg-primary']].map(([l, v, c]) => <div key={l} className="flex items-center justify-between text-sm py-1"><span className="flex items-center gap-2"><i className={'w-2 h-2 rounded-full ' + c} />{l}</span><b>{v}</b></div>)}</>}
       </Section>
-      <Section icon="branch" title="Recent repositories">{d.loading ? <SkelList rows={3} /> : (s.repos || []).length ? s.repos.map((r) => <div key={r.repo} className="flex items-center justify-between py-1.5 text-sm"><span className="truncate">{r.repo}</span><button className={ib} onClick={() => go('create')}><I n="play" s={14} /></button></div>) : <p className="text-sm text-muted-foreground">No builds yet.</p>}</Section>
+      <Section icon="branch" title="Recent repositories">{d.loading ? <SkelList rows={3} /> : (s.repos || []).length ? s.repos.map((r) => <div key={r.repo} className="flex items-center justify-between py-1.5 text-sm"><span className="truncate">{r.repo}</span><button className={ib} onClick={() => go('pipelines/create')}><I n="play" s={14} /></button></div>) : <p className="text-sm text-muted-foreground">No builds yet.</p>}</Section>
       <Section icon="hist" title="Recent build activity">{d.loading ? <SkelList rows={3} /> : (s.recent || []).length ? s.recent.slice(0, 5).map((b) => <div key={b.id} className="flex items-center justify-between py-1.5 text-sm gap-2"><span className="truncate">{b.image}:{b.tag}</span><Badge s={b.status} /></div>) : <p className="text-sm text-muted-foreground">Nothing to show yet.</p>}</Section>
     </div>
     <Section icon="box" title="Recent builds" right={<div className="relative"><span className="absolute left-2.5 top-2.5 text-muted-foreground"><I n="search" s={14} /></span><input className={inp + ' pl-8 max-w-[14rem]'} placeholder="Search builds" value={q} onChange={(e) => setQ(e.target.value)} /></div>}>
-      <div className="-m-5"><Table head={['Build', 'Repository', 'Branch', 'Image Name', 'Tag', 'Build Status', 'Created Date', 'Actions']} loading={bl.loading} rows={4} empty={bl.data && !bl.data.length && 'No builds yet. Start one from Create Build.'}>
+      <div className="-m-5"><Table head={['Build', 'Repository', 'Branch', 'Image Name', 'Tag', 'Build Status', 'Created Date', 'Actions']} loading={bl.loading} rows={4} empty={bl.data && !bl.data.length && 'No builds yet. Start one from Create Pipeline.'}>
         {(bl.data || []).slice(0, 10).map((b) => <tr key={b.id}><Td c="font-mono text-xs">#{b.id}</Td><Td><span title={b.repo}>{short(b.repo)}</span></Td><Td>{b.branch}</Td><Td>{b.image}</Td><Td c="font-mono text-xs">{b.tag}</Td><Td><Badge s={b.status} /></Td><Td c="text-muted-foreground">{fmtDate(b.created_at)}</Td><Td><button className={ib} onClick={() => setLog(b)}><I n="eye" /></button></Td></tr>)}
       </Table></div>
     </Section>

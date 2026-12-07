@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { api, stream } from './api.js';
-import { I, inp, bp, bs, Badge, Section, Field, Term, Progress, PushPanel, ta, Select, Spinner, Dots } from './ui.jsx';
+import { api } from './api.js';
+import { I, inp, bs, Section, Field, ta, Select, Spinner, Dots } from './ui.jsx';
 
 export const URL_RE = /^(git@[\w.-]+:[\w./-]+|https:\/\/[\w.-]+\/[\w./-]+)$/;
 export const NO_REPO = { s: 'idle', m: '', branches: [], options: [], envExamples: [] };
@@ -282,67 +282,4 @@ export function GeneratedFilesSection({ f, sel, setSel, files }) {
       {sel === 'Dockerfile' && <p className="text-xs text-muted-foreground mt-2">Used only if the repository has no Dockerfile at the chosen path.</p>}
     </Section>
   );
-}
-
-const progress = (l) => { const m = l.match(/\[[^\]\d]*(\d+)\/(\d+)\]/) || l.match(/Step (\d+)\/(\d+)/); return m ? Math.round((+m[1] / +m[2]) * 95) : null; };
-
-export default function CreateBuild({ ports, savePorts, toast }) {
-  const [pv, setPv] = useState(0);
-  const { f, set, edited, setEdited, err, setErr, repo, sel, setSel, files, imgAuto, pick, inspect, addPre, envKeys, preCommands } = useBuildForm({ ports, pv });
-  const [bs_, setBs] = useState({ status: 'Idle', p: 0, logs: [] }), [built, setBuilt] = useState(null);
-  const es = useRef(); useEffect(() => () => es.current && es.current.close(), []);
-
-  const validate = () => {
-    const { e } = validateBuildFields(f);
-    setErr(e);
-    return !Object.keys(e).length;
-  };
-
-  const build = async () => {
-    if (!validate()) { toast.warning('Fix the highlighted fields before building.', { title: 'Check the form' }); return; }
-    setBs({ status: 'Running', p: 3, logs: [] }); setBuilt(null);
-    const tid = toast.loading(`${f.image}:${f.tag}`, { title: 'Build started' });
-    try {
-      const r = await api('/builds', { method: 'POST', body: { url: f.url, branch: f.branch, folder: f.folder, dockerfile: f.dockerfile, context: f.context, image: f.image, tag: f.tag, buildArgs: f.args.split('\n').map((s) => s.trim()).filter(Boolean), envKeys, preCommands, token: f.auth === 'token' ? f.token : undefined } });
-      const target = { image: f.image, tag: f.tag, id: r.id };
-      es.current = stream(`/builds/${r.id}/logs`,
-        (l) => setBs((s) => { const p = progress(l); return { ...s, p: p == null ? s.p : Math.max(s.p, p), logs: [...s.logs, l] }; }),
-        (st) => {
-          setBs((s) => ({ ...s, status: st, p: st === 'Success' ? 100 : s.p }));
-          if (st === 'Success') { setBuilt(target); toast.update(tid, `${target.image}:${target.tag} is ready. It has not been pushed.`, 'success', { title: 'Build complete' }); }
-          else toast.update(tid, 'Open the build log for the failing step.', 'error', { title: 'Build failed' });
-        });
-    } catch (e) { setBs({ status: 'Failed', p: 0, logs: ['ERROR: ' + e.message] }); toast.update(tid, e.message, 'error', { title: 'Could not start build' }); }
-  };
-
-  return <div className="space-y-4">
-    <div className="grid xl:grid-cols-5 gap-4 items-start">
-      <div className="xl:col-span-3 space-y-4">
-        <GitRepoSection f={f} set={set} err={err} repo={repo} imgAuto={imgAuto} inspect={inspect} />
-        <SourceConfigSection f={f} set={set} edited={edited} setEdited={setEdited} err={err} repo={repo} pick={pick} />
-        <PreCommandSection f={f} set={set} err={err} repo={repo} addPre={addPre} />
-        <DockerImageSection f={f} set={set} err={err} imgAuto={imgAuto} />
-        <Section icon="sl" title="Application ports" desc="One place to set both ports. Used in the compose file.">
-          <PortsForm ports={ports} onSave={async (d) => { await savePorts(d); setPv((v) => v + 1); }} />
-        </Section>
-      </div>
-
-      <div className="xl:col-span-2 space-y-4 xl:sticky xl:top-0">
-        <GeneratedFilesSection f={f} sel={sel} setSel={setSel} files={files} />
-
-        <Section icon="play" title="Build image" desc="Required. Building never pushes." right={<Badge s={bs_.status} />}>
-          <button className={bp + ' mb-3'} disabled={bs_.status === 'Running'} onClick={build}>{bs_.status === 'Running' ? <Spinner s={14} /> : <I n="play" s={14} />}{bs_.status === 'Running' ? 'Building…' : 'Build image'}</button>
-          <Progress v={bs_.status === 'Running' && bs_.p <= 3 ? null : bs_.p} s={bs_.status} />
-          <div className="text-xs text-muted-foreground my-2">{bs_.status === 'Idle' ? 'Ready' : `${bs_.p}%`}</div>
-          <Term lines={bs_.logs} />
-          {bs_.status === 'Success' && <p className="text-sm text-healthy mt-3">Image {built?.image}:{built?.tag} built. It has not been pushed.</p>}
-          {bs_.status === 'Failed' && <p className="text-sm text-critical mt-3">Build failed. Check the log above and try again.</p>}
-        </Section>
-
-        <Section icon="up" title="Push image" desc="Optional. Runs only when you click Push.">
-          <PushPanel image={built?.image || f.image} tag={built?.tag || f.tag} enabled={!!built} toast={toast} />
-        </Section>
-      </div>
-    </div>
-  </div>;
 }

@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, prefetch } from './api.js';
 import { I, ib, cn, PageHeader, Tip, Toasts, TopBar, BootScreen, OfflineBanner, StorageBadge } from './ui.jsx';
-import CreateBuild from './CreateBuild.jsx';
 import Pipelines from './Pipelines.jsx';
 import Connections from './Connections.jsx';
 import Home from './Home.jsx';
@@ -11,7 +10,7 @@ import { Dashboard, History, Images, Creds, Config, Settings } from './pages.jsx
 // Sidebar order: Dashboard, CI (collapsible), CD (collapsible), Configuration, Settings (always last).
 const TOP = [['home', 'Dashboard', 'home']];
 const GROUPS = [
-  { id: 'ci', label: 'CI', title: 'Continuous Integration', icon: 'ci', items: [['dash', 'CI Dashboard', 'dash'], ['pipelines', 'CI Pipeline', 'pipeline'], ['create', 'Create Build', 'create'], ['hist', 'Build History', 'hist'], ['images', 'Docker Images', 'box'], ['creds', 'Registry Credentials', 'key']] },
+  { id: 'ci', label: 'CI', title: 'Continuous Integration', icon: 'ci', items: [['dash', 'CI Dashboard', 'dash'], ['pipelines', 'CI Pipeline', 'pipeline'], ['hist', 'Build History', 'hist'], ['images', 'Docker Images', 'box'], ['creds', 'Registry Credentials', 'key']] },
   { id: 'cd', label: 'CD', title: 'Continuous Deployment', icon: 'cd', items: [['connections', 'Connections', 'server'], ['deploy', 'Deployments', 'rocket'], ['dhist', 'Deployment History', 'hist']] },
 ];
 const STANDALONE = [['config', 'Configuration', 'sl'], ['settings', 'Settings', 'gear']];
@@ -19,7 +18,6 @@ const META = {
   home: ['Dashboard', 'Continuous integration and deployment at a glance.'],
   dash: ['CI Dashboard', 'Build activity, images and repositories.'],
   pipelines: ['CI Pipeline', 'Create, manage and execute automated Docker CI pipelines.'],
-  create: ['Create Build', 'Clone a repository, build a Docker image and push it when you are ready.'],
   hist: ['Build History', 'Every build with its status, duration and logs.'],
   images: ['Docker Images', 'Images built on this host.'],
   creds: ['Registry Credentials', 'Saved registry logins used when pushing images.'],
@@ -32,7 +30,12 @@ const META = {
 // Hovering a nav item warms the cache for that page, so it opens with data already there.
 const PREFETCH = { home: ['/dashboard', '/cd/summary', '/activity'], dash: ['/dashboard', '/builds?q='], pipelines: ['/pipelines', '/executions'], hist: ['/builds?'], images: ['/images'], creds: ['/credentials'], connections: ['/connections'], deploy: ['/cd/summary'], dhist: ['/cd/summary'], config: ['/config', '/credentials'] };
 const groupOf = (p) => GROUPS.find((g) => g.items.some((i) => i[0] === p))?.id;
-const fromHash = () => { const h = location.hash.replace(/^#\/?/, ''); return META[h] ? h : 'home'; };
+const parseRoute = () => {
+  const h = location.hash.replace(/^#\/?/, '');
+  if (h === 'create') return { page: 'pipelines', sub: 'create', redirected: true };
+  if (h === 'pipelines/create') return { page: 'pipelines', sub: 'create', redirected: false };
+  return { page: META[h] ? h : 'home', sub: null, redirected: false };
+};
 
 const RAIL = 56, MIN = 200, MAX = 420, DEFAULT = 232, COLLAPSE_AT = 140;
 const itemCls = 'flex h-8 w-full min-w-0 items-center gap-2.5 rounded-lg px-2.5 text-[13.5px] text-foreground/80 transition-colors duration-150 hover:bg-black/[0.04] hover:text-foreground dark:hover:bg-white/5';
@@ -40,9 +43,11 @@ const activeCls = 'bg-black/[0.06] font-medium text-foreground dark:bg-white/10'
 
 export default function App() {
   const saved = (() => { try { return JSON.parse(localStorage.getItem('dbm_sidebar')) || {}; } catch { return {}; } })();
-  const [page, setPage] = useState(fromHash), [toasts, setToasts] = useState([]);
+  const initialRoute = useMemo(() => parseRoute(), []);
+  const [{ page, sub }, setRoute] = useState({ page: initialRoute.page, sub: initialRoute.sub });
+  const [toasts, setToasts] = useState([]);
   const [col, setCol] = useState(!!saved.col), [sw, setSw] = useState(saved.sw || DEFAULT), [mob, setMob] = useState(false), [drag, setDrag] = useState(false);
-  const [open, setOpen] = useState(() => ({ ci: true, cd: false, ...(saved.open || {}), ...(groupOf(fromHash()) ? { [groupOf(fromHash())]: true } : {}) }));
+  const [open, setOpen] = useState(() => ({ ci: true, cd: false, ...(saved.open || {}), ...(groupOf(initialRoute.page) ? { [groupOf(initialRoute.page)]: true } : {}) }));
   const [ports, setPorts] = useState({ fe: '3000', be: '5000' }), [health, setHealth] = useState(null);
   const [offline, setOffline] = useState(false), [boot, setBoot] = useState('loading'), [late, setLate] = useState(false);
   const [dark, setDark] = useState(() => localStorage.getItem('dbm_theme') ? localStorage.getItem('dbm_theme') === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches);
@@ -109,14 +114,32 @@ export default function App() {
     ];
   })();
 
-  // Browser back/forward and reload keep the current page.
+  // Browser back/forward and reload keep the current page; legacy #/create redirects to #/pipelines/create.
   useEffect(() => {
-    const on = () => { const p = fromHash(); setPage(p); const g = groupOf(p); if (g) setOpen((o) => ({ ...o, [g]: true })); };
-    window.addEventListener('hashchange', on); return () => window.removeEventListener('hashchange', on);
-  }, []);
+    if (initialRoute.redirected) history.replaceState(null, '', '#/pipelines/create');
+    const on = () => {
+      const r = parseRoute();
+      if (r.redirected) history.replaceState(null, '', '#/pipelines/create');
+      setRoute({ page: r.page, sub: r.sub });
+      const g = groupOf(r.page);
+      if (g) setOpen((o) => ({ ...o, [g]: true }));
+    };
+    window.addEventListener('hashchange', on);
+    return () => window.removeEventListener('hashchange', on);
+  }, [initialRoute.redirected]);
   useEffect(() => { if (!mob) return; const k = (e) => e.key === 'Escape' && setMob(false); window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k); }, [mob]);
 
-  const go = (p) => { if (location.hash !== '#/' + p) history.pushState(null, '', '#/' + p); setPage(p); setMob(false); const g = groupOf(p); if (g) setOpen((o) => ({ ...o, [g]: true })); document.getElementById('main')?.scrollTo({ top: 0 }); };
+  const go = (target) => {
+    const norm = target === 'create' ? 'pipelines/create' : target;
+    const next = norm === 'pipelines/create' ? { page: 'pipelines', sub: 'create' } : { page: META[norm] ? norm : 'home', sub: null };
+    const hash = '#/' + (next.sub ? `${next.page}/${next.sub}` : next.page);
+    if (location.hash !== hash) history.pushState(null, '', hash);
+    setRoute(next);
+    setMob(false);
+    const g = groupOf(next.page);
+    if (g) setOpen((o) => ({ ...o, [g]: true }));
+    document.getElementById('main')?.scrollTo({ top: 0 });
+  };
   const toggle = (id) => setOpen((o) => ({ ...o, [id]: !o[id] }));
   const ok = health?.docker === 'connected';
 
@@ -161,7 +184,7 @@ export default function App() {
 
   const body = (rail, drawer) => <div className={cn('flex h-full min-w-0 flex-col pb-3 pt-4', rail ? 'px-2' : 'px-3')}>
     <Tip label="New build" show={rail}>
-      <button onClick={() => go('create')} aria-label="New build" className={cn('flex h-8 w-full items-center gap-2 rounded-lg border bg-card text-[13.5px] font-medium shadow-card transition-colors hover:bg-muted', rail ? 'justify-center' : 'px-2.5')}>
+      <button onClick={() => go('pipelines/create')} aria-label="New build" className={cn('flex h-8 w-full items-center gap-2 rounded-lg border bg-card text-[13.5px] font-medium shadow-card transition-colors hover:bg-muted', rail ? 'justify-center' : 'px-2.5')}>
         <I n="plus" s={16} />{!rail && 'New build'}</button>
     </Tip>
     <nav aria-label="Main" className="mt-4 min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
@@ -174,7 +197,9 @@ export default function App() {
     </div>
   </div>;
 
-  const [title, description] = META[page];
+  const [title, description] = page === 'pipelines' && sub === 'create'
+    ? ['Create Pipeline', 'Configure your repository, source, image and pipeline stages, or build immediately.']
+    : META[page];
   return <div className="flex h-full flex-col bg-background">
     <TopBar />
     {boot !== 'done' && <BootScreen steps={bootSteps} failed={offline && !health} hiding={boot === 'hiding'} onRetry={check} canSkip={late} onSkip={finishBoot} />}
@@ -214,8 +239,16 @@ export default function App() {
           <PageHeader title={title} description={description} />
           {page === 'home' && <Home go={go} />}
           {page === 'dash' && <Dashboard go={go} />}
-          {page === 'pipelines' && <Pipelines ports={ports} toast={toast} />}
-          {page === 'create' && <CreateBuild ports={ports} savePorts={savePorts} toast={toast} />}
+          {page === 'pipelines' && (
+            <Pipelines
+              ports={ports}
+              savePorts={savePorts}
+              toast={toast}
+              initialCreate={sub === 'create'}
+              onOpenCreate={() => go('pipelines/create')}
+              onExitCreate={() => go('pipelines')}
+            />
+          )}
           {page === 'hist' && <History />}
           {page === 'images' && <Images toast={toast} />}
           {page === 'creds' && <Creds toast={toast} />}

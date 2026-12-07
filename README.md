@@ -119,13 +119,14 @@ git pull && bash run.sh
 ```
 
 ## Using the app
-**Create Build**
+**CI Pipeline / Create Pipeline**
 
-1. Paste the Git URL. Below the box you see the connection status (`Connected · 3 branches · 3 Dockerfiles found`).
-2. **Branch** becomes a dropdown with the repository's real branches.
-3. **Source configuration** shows one button per folder that contains a Dockerfile (e.g. `web-server`, `app-server`). Click one: the Dockerfile path, build context and image name are filled in for you.
-4. **Pre-command** (optional): commands run in the repository root after the clone and before `docker build`, one per line, e.g. `cp .env.example .env`. Detected `.env.example` files appear as one-click suggestions. If a command fails the build stops.
-5. **Build image**. Building never pushes; pushing is a separate step.
+1. Open **CI > CI Pipeline** and click **Add Pipeline** (or **New build**).
+2. Paste the Git URL. Below the box you see the connection status (`Connected · 3 branches · 3 Dockerfiles found`).
+3. **Branch** becomes a dropdown with the repository's real branches.
+4. **Source configuration** shows one button per folder that contains a Dockerfile (e.g. `web-server`, `app-server`). Click one: the Dockerfile path, build context and image name are filled in for you.
+5. **Pre-command** (optional): commands run in the repository root after the clone and before `docker build`, one per line, e.g. `cp .env.example .env`. Detected `.env.example` files appear as one-click suggestions. If a command fails the build stops.
+6. **Build image** (for an immediate build) or **Save Pipeline** / **Save & Run**. Building never pushes; pushing is a separate step.
 
 Private repository: choose **Personal access token (HTTPS)** and paste a token (kept in memory only).
 
@@ -160,7 +161,7 @@ The server mounts `/var/run/docker.sock`, which gives it full control of the hos
 ## Sidebar structure
 
 - **Dashboard** (global: CI + CD overview, recent builds/deployments, server status, latest activity)
-- **CI (Continuous Integration):** CI Dashboard, Create Build, Build History, Docker Images, Registry Credentials
+- **CI (Continuous Integration):** CI Dashboard, CI Pipeline, Build History, Docker Images, Registry Credentials
 - **CD (Continuous Deployment):** Connections, Deployments, Deployment History (the last two are placeholders until deploying is implemented)
 - **Configuration**, then **Settings** (always last). Drag the sidebar edge to resize (drag far left to collapse to icons; icons get tooltips).
 

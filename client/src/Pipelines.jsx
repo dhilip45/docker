@@ -2,12 +2,12 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api, API_BASE, fmtDate, fmtDur, getToken, stream, useApi } from './api.js';
 import {
   Badge, card, ConfirmDialog, Empty, ErrBox, Field, I, ib, inp, LogModal, Modal,
-  Progress, Section, Select, Spinner, Switch, ta, Table, Td, Term, bp, bs, bgh,
+  Progress, PushPanel, Section, Select, Spinner, Switch, ta, Table, Td, Term, bp, bs, bgh,
 } from './ui.jsx';
 import {
-  DockerImageSection, GeneratedFilesSection, GitRepoSection, PreCommandSection,
+  DockerImageSection, GeneratedFilesSection, GitRepoSection, PortsForm, PreCommandSection,
   SourceConfigSection, useBuildForm, validateBuildFields,
-} from './CreateBuild.jsx';
+} from './buildForm.jsx';
 
 const BUILD_TYPES = ['Frontend', 'Backend', 'Full Stack'];
 const short = (u) => String(u || '').replace(/^(https:\/\/|git@)[^/:]+[/:]/, '').replace(/\.git$/, '');
@@ -321,7 +321,12 @@ function PipelineStageTrack({ groups, selectedId, onSelect }) {
 }
 // ---- PipelineStageTrack:end ----
 
-function PipelineForm({ initial, ports, toast, onSaved, onCancel }) {
+const buildProgress = (l) => {
+  const m = l.match(/\[[^\]\d]*(\d+)\/(\d+)\]/) || l.match(/Step (\d+)\/(\d+)/);
+  return m ? Math.round((+m[1] / +m[2]) * 95) : null;
+};
+
+function PipelineForm({ initial, ports, savePorts, toast, onSaved, onSavedAndRun, onCancel }) {
   const isEdit = Boolean(initial?.id);
   const [name, setName] = useState(initial?.name || '');
   const [description, setDescription] = useState(initial?.description || '');
@@ -331,13 +336,20 @@ function PipelineForm({ initial, ports, toast, onSaved, onCancel }) {
   const [testTimeout, setTestTimeout] = useState(initial?.testTimeout ? String(initial.testTimeout) : '');
   const [testConfig, setTestConfig] = useState(initial?.testConfig || '');
   const [saving, setSaving] = useState(false);
+  const [pv, setPv] = useState(0);
+  const [bs_, setBs] = useState({ status: 'Idle', p: 0, logs: [] });
+  const [built, setBuilt] = useState(null);
+  const esRef = useRef(null);
+  useEffect(() => () => esRef.current && esRef.current.close(), []);
 
-  const { f, set, edited, setEdited, err, setErr, repo, sel, setSel, files, imgAuto, pick, inspect, addPre, envKeys, preCommands } = useBuildForm({ initial, ports });
+  const { f, set, edited, setEdited, err, setErr, repo, sel, setSel, files, imgAuto, pick, inspect, addPre, envKeys, preCommands } = useBuildForm({ initial, ports, pv });
 
-  const validate = () => {
+  const validate = ({ requireName = true } = {}) => {
     const { e } = validateBuildFields(f, { requireToken: !isEdit || !initial?.hasToken });
-    if (!name.trim()) e.name = 'Pipeline name is required.';
-    else if (name.trim().length > 120) e.name = 'Pipeline name must be 120 characters or fewer.';
+    if (requireName) {
+      if (!name.trim()) e.name = 'Pipeline name is required.';
+      else if (name.trim().length > 120) e.name = 'Pipeline name must be 120 characters or fewer.';
+    }
     if (testTimeout.trim()) {
       const n = Number(testTimeout);
       if (!Number.isInteger(n) || n < 5 || n > 3600) e.testTimeout = 'Test timeout must be 5–3600 seconds.';
@@ -347,9 +359,59 @@ function PipelineForm({ initial, ports, toast, onSaved, onCancel }) {
     return !Object.keys(e).length;
   };
 
-  const save = async (ev) => {
-    ev?.preventDefault();
-    if (!validate()) {
+  const buildImage = async () => {
+    const { e } = validateBuildFields(f, { requireToken: true });
+    setErr(e);
+    if (Object.keys(e).length) {
+      toast.warning('Fix the highlighted fields before building.', { title: 'Check the form' });
+      return;
+    }
+    if (esRef.current) esRef.current.close();
+    setBs({ status: 'Running', p: 3, logs: [] });
+    setBuilt(null);
+    const tid = toast.loading(`${f.image}:${f.tag}`, { title: 'Build started' });
+    try {
+      const r = await api('/builds', {
+        method: 'POST',
+        body: {
+          url: f.url,
+          branch: f.branch,
+          folder: f.folder,
+          dockerfile: f.dockerfile,
+          context: f.context,
+          image: f.image,
+          tag: f.tag,
+          buildArgs: f.args.split('\n').map((s) => s.trim()).filter(Boolean),
+          envKeys,
+          preCommands,
+          token: f.auth === 'token' ? f.token : undefined,
+        },
+      });
+      const target = { image: f.image, tag: f.tag, id: r.id };
+      esRef.current = stream(
+        `/builds/${r.id}/logs`,
+        (l) => setBs((s) => {
+          const p = buildProgress(l);
+          return { ...s, p: p == null ? s.p : Math.max(s.p, p), logs: [...s.logs, l] };
+        }),
+        (st) => {
+          setBs((s) => ({ ...s, status: st, p: st === 'Success' ? 100 : s.p }));
+          if (st === 'Success') {
+            setBuilt(target);
+            toast.update(tid, `${target.image}:${target.tag} is ready. It has not been pushed.`, 'success', { title: 'Build complete' });
+          } else {
+            toast.update(tid, 'Open the build log for the failing step.', 'error', { title: 'Build failed' });
+          }
+        },
+      );
+    } catch (e) {
+      setBs({ status: 'Failed', p: 0, logs: ['ERROR: ' + e.message] });
+      toast.update(tid, e.message, 'error', { title: 'Could not start build' });
+    }
+  };
+
+  const persist = async ({ andRun = false } = {}) => {
+    if (!validate({ requireName: true })) {
       toast.warning('Fix the highlighted fields before saving the pipeline.', { title: 'Check the form' });
       return;
     }
@@ -380,7 +442,11 @@ function PipelineForm({ initial, ports, toast, onSaved, onCancel }) {
         method: isEdit ? 'PUT' : 'POST',
         body,
       });
-      toast.success(`Pipeline "${saved.name}" saved. Click Create Pipeline in the table when ready to run.`, {
+      if (andRun && onSavedAndRun) {
+        await onSavedAndRun(saved);
+        return;
+      }
+      toast.success(`Pipeline "${saved.name}" saved. Click Run Pipeline in the table when ready to run.`, {
         title: isEdit ? 'Pipeline updated' : 'Pipeline saved',
       });
       onSaved(saved);
@@ -390,6 +456,8 @@ function PipelineForm({ initial, ports, toast, onSaved, onCancel }) {
       setSaving(false);
     }
   };
+
+  const save = (ev) => { ev?.preventDefault(); persist({ andRun: false }); };
 
   return (
     <form onSubmit={save} className="space-y-4">
@@ -436,6 +504,10 @@ function PipelineForm({ initial, ports, toast, onSaved, onCancel }) {
 
           <DockerImageSection f={f} set={set} err={err} imgAuto={imgAuto} />
 
+          <Section icon="sl" title="Application ports" desc="One place to set both ports. Used in the compose file.">
+            <PortsForm ports={ports} onSave={async (d) => { await savePorts(d); setPv((v) => v + 1); }} />
+          </Section>
+
           <PreCommandSection f={f} set={set} err={err} repo={repo} addPre={addPre} />
 
           <Section
@@ -470,17 +542,37 @@ function PipelineForm({ initial, ports, toast, onSaved, onCancel }) {
             )}
           </Section>
 
-          <div className="flex items-center justify-end gap-2 pt-2">
+          <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
             <button type="button" className={bs} onClick={onCancel} disabled={saving}>Cancel</button>
-            <button type="submit" className={bp} disabled={saving}>
+            <button type="submit" className={bs} disabled={saving}>
               {saving ? <Spinner s={15} /> : <I n="check" s={15} />}
               {isEdit ? 'Update Pipeline' : 'Save Pipeline'}
+            </button>
+            <button type="button" className={bp} disabled={saving} onClick={() => persist({ andRun: true })}>
+              {saving ? <Spinner s={15} /> : <I n="play" s={15} />}
+              {isEdit ? 'Update & Run' : 'Save & Run'}
             </button>
           </div>
         </div>
 
         <div className="xl:col-span-2 space-y-4 xl:sticky xl:top-0">
           <GeneratedFilesSection f={f} sel={sel} setSel={setSel} files={files} />
+
+          <Section icon="play" title="Build image" desc="Build immediately without saving a pipeline. Building never pushes." right={<Badge s={bs_.status} />}>
+            <button type="button" className={bp + ' mb-3'} disabled={bs_.status === 'Running'} onClick={buildImage}>
+              {bs_.status === 'Running' ? <Spinner s={14} /> : <I n="play" s={14} />}
+              {bs_.status === 'Running' ? 'Building…' : 'Build image'}
+            </button>
+            <Progress v={bs_.status === 'Running' && bs_.p <= 3 ? null : bs_.p} s={bs_.status} />
+            <div className="text-xs text-muted-foreground my-2">{bs_.status === 'Idle' ? 'Ready' : `${bs_.p}%`}</div>
+            <Term lines={bs_.logs} />
+            {bs_.status === 'Success' && <p className="text-sm text-healthy mt-3">Image {built?.image}:{built?.tag} built. It has not been pushed.</p>}
+            {bs_.status === 'Failed' && <p className="text-sm text-critical mt-3">Build failed. Check the log above and try again.</p>}
+          </Section>
+
+          <Section icon="up" title="Push image" desc="Optional. Runs only when you click Push.">
+            <PushPanel image={built?.image || f.image} tag={built?.tag || f.tag} enabled={!!built} toast={toast} />
+          </Section>
 
           <Section icon="info" title="Pipeline summary" desc="Saving stores the configuration without starting execution.">
             <dl className="grid grid-cols-3 gap-y-2.5 text-sm">
@@ -799,10 +891,15 @@ function PipelineExecutionScreen({ executionId, onBack, onHistory, toast }) {
         </div>
 
         {/* Live Logs */}
-        <div className="xl:col-span-3">
+        <div className="xl:col-span-3 space-y-4">
           <Section icon="term" title="Execution logs" desc="Live output streamed from Git, Docker build, and optional test execution.">
             <Term lines={logs} h="h-[34rem]" />
           </Section>
+          {exec?.status === 'Success' && (
+            <Section icon="up" title="Push image" desc="Optional. Runs only when you click Push.">
+              <PushPanel image={exec.image} tag={exec.tag} enabled toast={toast} />
+            </Section>
+          )}
         </div>
       </div>
     </div>
@@ -855,7 +952,7 @@ function ExecutionHistoryView({ initialPipelineId, onViewExecution, onClearFilte
           stickyLast
           empty={!hist.loading && !rows.length && (
             <Empty icon="hist" title="No pipeline executions yet">
-              Click Create Pipeline on a saved pipeline to run it and record execution history.
+              Click Run Pipeline on a saved pipeline to run it and record execution history.
             </Empty>
           )}
         >
@@ -893,15 +990,24 @@ function ExecutionHistoryView({ initialPipelineId, onViewExecution, onClearFilte
   );
 }
 
-export default function Pipelines({ ports, toast }) {
+export default function Pipelines({ ports, savePorts, toast, initialCreate = false, onOpenCreate, onExitCreate }) {
   const [tab, setTab] = useState('pipelines'); // 'pipelines' | 'history'
-  const [view, setView] = useState('list'); // 'list' | 'form' | 'execution'
+  const [view, setView] = useState(initialCreate ? 'form' : 'list'); // 'list' | 'form' | 'execution'
   const [editing, setEditing] = useState(null);
   const [viewingPipe, setViewingPipe] = useState(null);
   const [deleting, setDeleting] = useState(null);
   const [execId, setExecId] = useState(null);
   const [historyFilterPid, setHistoryFilterPid] = useState(null);
   const [startingId, setStartingId] = useState(null);
+
+  useEffect(() => {
+    if (initialCreate) {
+      setEditing(null);
+      setView('form');
+    } else if (view === 'form' && !editing) {
+      setView('list');
+    }
+  }, [initialCreate]); // eslint-disable-line
 
   const list = useApi('/pipelines');
   const listReloadRef = useRef(list.reload);
@@ -948,9 +1054,11 @@ export default function Pipelines({ ports, toast }) {
       <PipelineForm
         initial={editing}
         ports={ports}
+        savePorts={savePorts}
         toast={toast}
-        onSaved={() => { setEditing(null); setView('list'); setTab('pipelines'); list.reload(); }}
-        onCancel={() => { setEditing(null); setView('list'); }}
+        onSaved={() => { setEditing(null); setView('list'); setTab('pipelines'); list.reload(); onExitCreate?.(); }}
+        onSavedAndRun={async (saved) => { setEditing(null); onExitCreate?.(); await runPipeline(saved); }}
+        onCancel={() => { setEditing(null); setView('list'); onExitCreate?.(); }}
       />
     );
   }
@@ -990,7 +1098,7 @@ export default function Pipelines({ ports, toast }) {
           </button>
         </div>
 
-        <button type="button" className={bp} aria-label="+ Add Pipeline" onClick={() => { setEditing(null); setView('form'); }}>
+        <button type="button" className={bp} aria-label="+ Add Pipeline" onClick={() => { setEditing(null); setView('form'); onOpenCreate?.(); }}>
           <I n="plus" s={16} /> Add Pipeline
         </button>
       </div>

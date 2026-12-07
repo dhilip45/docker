@@ -56,7 +56,7 @@ export default function Home({ go }) {
       <Section title="Recent CI builds" icon="hist" right={<button className="text-xs font-medium text-primary hover:underline" onClick={() => go('hist')}>View all</button>}>
         <div className="-m-5">
           {lc ? <Table head={['Build', 'Repository', 'Image', 'Status']} loading rows={4} />
-            : !(ci.data?.recent || []).length ? <Empty icon="hist" title="No builds yet">Start one from Create Build.</Empty>
+            : !(ci.data?.recent || []).length ? <Empty icon="hist" title="No builds yet">Start one from Create Pipeline.</Empty>
             : <Table head={['Build', 'Repository', 'Image', 'Status']}>{ci.data.recent.slice(0, 6).map((b) => <tr key={b.id}><Td c="font-mono text-xs">#{b.id}</Td><Td><span title={b.repo}>{short(b.repo)}</span></Td><Td c="font-mono text-xs">{b.image}:{b.tag}</Td><Td><Badge s={b.status} /></Td></tr>)}</Table>}
         </div>
       </Section>
